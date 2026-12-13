@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Stream Previews (Twitch & Kick)",
-  "version": "0.7.0",
+  "version": "0.7.3",
   "description": "Lightweight live video hover previews for Twitch and Kick with adjustable size, sound controls, multi-pin overlays, and Play Together grid tiling.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -15,7 +15,10 @@
     "*://*.twitch.tv/*",
     "*://*.kick.com/*",
     "https://player.twitch.tv/*",
-    "https://player.kick.com/*"
+    "https://player.kick.com/*",
+    "https://gql.twitch.tv/*",
+    "https://usher.ttvnw.net/*",
+    "https://*.ttvnw.net/*"
   ],
   "background": {
     "scripts": ["background.js"]

@@ -1,24 +1,15 @@
-# Stream Previews v0.7.0 - AMO Release Notes
+# Stream Previews v0.7.3 - AMO Release Notes
 
-What's New in Version 0.7.0:
+What's New in Version 0.7.3:
 
-- Hover Preview Layering Over Pinned Streams:
-  Hover preview overlays now consistently render above existing pinned stream popups. When hovering over another channel in the sidebar or browse page, the hover window always takes top z-index priority above any pinned windows.
+- Ad-Free Twitch Preview Playback:
+  Added hybrid HLS ad filtering and a clean backup stream fetcher for Twitch preview frames, and hides player ad overlay banners.
 
-- Compact Segmented Settings Interface:
-  Redesigned the settings popup into a streamlined 3-tab segmented layout (General, Borders, Audio). Reduces the popup vertical height footprint by approximately 50% (down to ~290px–310px) to completely eliminate scrolling in standard views while preserving all settings, sliders, and controls.
+- Faster Startup & Lower Resource Usage:
+  Added preconnect hints for Twitch and Kick player frames, prevented hover delay resets inside cards, deferred title API requests until hover intent is confirmed, and removed continuous playback polling and hidden spinner animations.
 
-- Distinct Tab Navigation:
-  Features an inset navigation track with elevated pill cards and smooth state transitions, making the active section immediately recognizable. Automatically saves and restores the last viewed tab across sessions.
+- Hover, Sidebar & Control Fixes:
+  Fixed Twitch and Kick sidebar bounds and offline detection, ignored clip/subpage links, fixed fast-pin quality upgrades and Auto quality switching, forwarded keyboard shortcuts from focused player frames, avoided modifier key conflicts, and preserved floating positions after Play Together mode.
 
-- Hover Preview Border Control:
-  Added an independent toggle to configure borders specifically on hover preview windows in addition to the Play Together tiling borders.
-
-- Solid Bottom Window Borders:
-  Fixed an issue where downward drop shadows dimmed the bottom edge of hover and pinned popups. All four borders (top, bottom, left, right) now render with 100% solid, crisp color.
-
-- Seamless Fullscreen Tiling:
-  Eliminated the bottom seam during Play Together multi-view mode where the underlying webpage could previously be seen. Stream windows now tile flush to the bottom edge with a dedicated black fullscreen backdrop.
-
-- Refined Settings Organization:
-  Relocated the "Show quality & speed badge in header" option into the General tab alongside trigger scope and platform controls for intuitive discovery.
+- Security & Packaging:
+  Replaced innerHTML usage with DOM construction and moved player helpers into dedicated packaged scripts.

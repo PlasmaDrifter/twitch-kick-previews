@@ -3,6 +3,10 @@
   const isIframe = window.self !== window.top;
   if (!isIframe) return;
 
+  const runtimeApi = (typeof browser !== "undefined" && browser.runtime)
+    ? browser.runtime
+    : (typeof chrome !== "undefined" && chrome.runtime ? chrome.runtime : null);
+
   const urlParams = new URLSearchParams(window.location.search);
   let currentMuted = urlParams.get("muted") !== "false";
   let currentVolume = parseFloat(urlParams.get("volume") || "0.8");
@@ -30,208 +34,96 @@
   let videoElement = null;
   let gateDismissed = false;
   let dynamicBumpTimer = null;
+  let controllerReady = false;
+  let pendingControllerDispatch = null;
+  let qualityReenforced = false;
 
-  // Inject in-page controller to bypass Firefox Xray content script isolation for React fibers
-  function injectPageQualityController() {
+  // Inject external page-world scripts (avoids inline CSP issues and Firefox Xray isolation)
+  function injectPageScript(path, datasetAttrs) {
+    if (!runtimeApi || typeof runtimeApi.getURL !== "function") return;
     try {
       const script = document.createElement("script");
-      script.dataset.quality = targetQuality;
-      script.textContent = `
-        (() => {
-          let lastAppliedQuality = null;
-          let pendingQuality = (document.currentScript && document.currentScript.dataset && document.currentScript.dataset.quality) || null;
-
-          function getPlayerInstance() {
-            try {
-              const candidates = document.querySelectorAll("video, div, section, main");
-              for (const el of candidates) {
-                for (const key in el) {
-                  if (key.startsWith("__reactFiber$") || key.startsWith("__reactProps$") || key.startsWith("__reactInternalInstance$")) {
-                    let fiber = el[key];
-                    while (fiber) {
-                      const props = fiber.pendingProps || fiber.memoizedProps;
-                      if (props) {
-                        if (props.mediaPlayerInstance && typeof props.mediaPlayerInstance.setQuality === "function") {
-                          return props.mediaPlayerInstance;
-                        }
-                        if (props.player && typeof props.player.setQuality === "function") {
-                          return props.player;
-                        }
-                      }
-                      fiber = fiber.return;
-                    }
-                  }
-                }
-              }
-            } catch (_) {}
-            return null;
-          }
-
-          function parseResolution(label) {
-            if (!label) return 0;
-            const s = String(label).toLowerCase();
-            if (s === "chunked" || s.includes("source")) return 9999;
-            const match = s.match(/(\\d+)p?/);
-            return match ? parseInt(match[1], 10) : 0;
-          }
-
-          function applyStreamQuality(targetQ) {
-            if (!targetQ || targetQ === "auto") return true;
-            if (lastAppliedQuality === targetQ) return true;
-            try {
-              const player = getPlayerInstance();
-              if (!player) return false;
-
-              const qualities = player.getQualities ? player.getQualities() : [];
-              if (!qualities || !qualities.length) return false;
-
-              let currentQ = null;
-              try {
-                if (typeof player.getQuality === "function") {
-                  currentQ = player.getQuality();
-                }
-              } catch (_) {}
-
-              const targetRes = parseResolution(targetQ);
-              let bestQuality = null;
-
-              if (targetRes >= 9999) {
-                bestQuality = qualities.find(q => {
-                  const group = (q.group || q.name || "").toLowerCase();
-                  return group === "chunked" || group.includes("source");
-                }) || qualities[0];
-              } else {
-                let closest = null;
-                let minDiff = Infinity;
-                for (const q of qualities) {
-                  const res = parseResolution(q.group || q.name);
-                  if (res > 0) {
-                    const diff = Math.abs(res - targetRes);
-                    if (diff < minDiff) {
-                      minDiff = diff;
-                      closest = q;
-                    }
-                  }
-                }
-                bestQuality = closest || qualities[qualities.length - 1];
-              }
-
-              if (bestQuality) {
-                if (typeof player.setAutoQualityMode === "function") {
-                  player.setAutoQualityMode(false);
-                }
-
-                const isAuto = typeof player.isAutoQualityMode === "function" ? player.isAutoQualityMode() : false;
-                if (!isAuto && currentQ && (currentQ === bestQuality || (currentQ.group && bestQuality.group && currentQ.group === bestQuality.group))) {
-                  lastAppliedQuality = targetQ;
-                  const qName = bestQuality.group || bestQuality.name || (targetRes >= 9999 ? "Source" : targetQ);
-                  window.postMessage({ type: "SP_PAGE_QUALITY_SET", quality: qName }, "*");
-                  return true;
-                }
-
-                player.setQuality(bestQuality);
-                lastAppliedQuality = targetQ;
-                const qName = bestQuality.group || bestQuality.name || (targetRes >= 9999 ? "Source" : targetQ);
-                window.postMessage({ type: "SP_PAGE_QUALITY_SET", quality: qName }, "*");
-                return true;
-              }
-            } catch (_) {}
-            return false;
-          }
-
-          let retryTimer = null;
-          let retryCount = 0;
-
-          function scheduleQualityRetry(targetQ) {
-            if (retryTimer) clearTimeout(retryTimer);
-            retryCount = 0;
-            const attempt = () => {
-              retryCount++;
-              if (applyStreamQuality(targetQ) || retryCount >= 5) {
-                retryTimer = null;
-                return;
-              }
-              retryTimer = setTimeout(attempt, 400);
-            };
-            retryTimer = setTimeout(attempt, 400);
-          }
-
-          window.addEventListener("message", (e) => {
-            if (!e.data || typeof e.data !== "object") return;
-            if (e.data.type === "SP_PAGE_SET_QUALITY") {
-              const q = typeof e.data.targetQuality === "string" ? e.data.targetQuality : null;
-              if (q) {
-                pendingQuality = q;
-                if (!applyStreamQuality(q)) {
-                  scheduleQualityRetry(q);
-                }
-              }
-            }
-          });
-
-          // Early lock to target quality before Twitch ABR attempts 720p/1080p upgrade
-          let earlyCheckCount = 0;
-          const earlyCheckInterval = setInterval(() => {
-            earlyCheckCount++;
-            const currentTarget = pendingQuality;
-            if (currentTarget && currentTarget !== "auto") {
-              if (applyStreamQuality(currentTarget)) {
-                clearInterval(earlyCheckInterval);
-                return;
-              }
-            }
-            if (earlyCheckCount >= 30) {
-              clearInterval(earlyCheckInterval);
-            }
-          }, 100);
-        })();
-      `;
+      script.src = runtimeApi.getURL(path);
+      if (datasetAttrs) {
+        Object.keys(datasetAttrs).forEach((key) => {
+          script.dataset[key] = datasetAttrs[key];
+        });
+      }
+      script.onload = () => script.remove();
+      script.onerror = () => script.remove();
       (document.head || document.documentElement).appendChild(script);
-      script.remove();
     } catch (_) {}
   }
 
-  injectPageQualityController();
+  if (window.location.hostname === "player.twitch.tv") {
+    injectPageScript("content/twitch-adblock.js");
+  }
+  injectPageScript("content/page-quality.js", { quality: targetQuality });
 
-  function dispatchPageQuality(q) {
+  function dispatchPageQuality(q, force = false) {
     const safeQ = sanitizeQuality(q);
-    if (!safeQ || safeQ === "auto") return;
+    if (!safeQ) return;
+    if (safeQ === "auto" && !force) return;
+    if (!controllerReady) {
+      pendingControllerDispatch = { targetQuality: safeQ, force: !!force };
+      return;
+    }
     try {
       window.postMessage({
         type: "SP_PAGE_SET_QUALITY",
-        targetQuality: safeQ
+        targetQuality: safeQ,
+        force: !!force
       }, "*");
     } catch (_) {}
   }
 
-  let playbackStartTime = performance.now();
+  const playbackStartTime = performance.now();
   let firstFrameReported = false;
+  let qualityConfigured = false;
+  let lastReportedW = 0;
+  let lastReportedH = 0;
+  let lastReportedLabel = "";
+
+  function formatResolutionLabel(h) {
+    if (h >= 2160) return "2160p";
+    if (h >= 1440) return "1440p";
+    if (h >= 1080) return "1080p";
+    if (h >= 720) return "720p";
+    if (h >= 480) return "480p";
+    if (h >= 360) return "360p";
+    return `${h}p`;
+  }
 
   function reportVideoResolution(video) {
     if (!video || !video.videoHeight) return;
     const h = video.videoHeight;
     const w = video.videoWidth;
-    let label = `${h}p`;
-    if (h >= 1080) label = "1080p";
-    else if (h >= 720) label = "720p";
-    else if (h >= 480) label = "480p";
-    else if (h >= 360) label = "360p";
+    const label = formatResolutionLabel(h);
 
-    console.log(`[Stream Previews] Decoded video resolution: ${w}x${h} (${label})`);
-    try {
-      window.parent.postMessage({
-        type: "PREVIEW_RESOLUTION_UPDATE",
-        videoWidth: w,
-        videoHeight: h,
-        label: label
-      }, "*");
-    } catch (_) {}
+    if (w !== lastReportedW || h !== lastReportedH || label !== lastReportedLabel) {
+      lastReportedW = w;
+      lastReportedH = h;
+      lastReportedLabel = label;
+      try {
+        window.parent.postMessage({
+          type: "PREVIEW_RESOLUTION_UPDATE",
+          videoWidth: w,
+          videoHeight: h,
+          label: label
+        }, "*");
+      } catch (_) {}
+
+      // Re-enforce 480p once if Twitch's startup state overrode Lite quality with >=720p
+      if (!qualityReenforced && !isPinned && qualityMode !== "auto" && targetQuality === "480p" && h >= 720) {
+        qualityReenforced = true;
+        dispatchPageQuality("480p", true);
+      }
+    }
 
     if (!firstFrameReported && video.currentTime > 0) {
       firstFrameReported = true;
       const loadTimeMs = Math.round(performance.now() - playbackStartTime);
       const loadTimeSec = (loadTimeMs / 1000).toFixed(2);
-      console.log(`[Stream Previews] Time to first frame: ${loadTimeMs}ms (${loadTimeSec}s) at ${label}`);
       try {
         window.parent.postMessage({
           type: "PREVIEW_FIRST_FRAME",
@@ -243,18 +135,30 @@
     }
   }
 
-  let qualityConfigured = false;
+  function attemptQualityConfiguration() {
+    if (qualityMode === "auto" || qualityConfigured) return;
+    qualityConfigured = true;
+    dispatchPageQuality(targetQuality);
+  }
 
   function attachVideoListeners(video) {
     if (!video) return;
-    video.addEventListener("resize", () => reportVideoResolution(video));
-    video.addEventListener("loadedmetadata", () => reportVideoResolution(video));
-    video.addEventListener("timeupdate", () => {
-      reportVideoResolution(video);
+
+    const onTimeUpdate = () => {
+      if (!firstFrameReported) {
+        reportVideoResolution(video);
+      }
       if (!qualityConfigured && video.currentTime > 0.05) {
         attemptQualityConfiguration();
       }
-    });
+      if (firstFrameReported && (qualityConfigured || qualityMode === "auto")) {
+        video.removeEventListener("timeupdate", onTimeUpdate);
+      }
+    };
+
+    video.addEventListener("resize", () => reportVideoResolution(video));
+    video.addEventListener("loadedmetadata", () => reportVideoResolution(video));
+    video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("playing", () => {
       reportVideoResolution(video);
       if (!qualityConfigured) {
@@ -262,25 +166,21 @@
       }
       if (qualityMode === "dynamic" && !isPinned && !dynamicBumpTimer) {
         dynamicBumpTimer = setTimeout(() => {
-          targetQuality = "chunked";
-          dispatchPageQuality("chunked");
+          dynamicBumpTimer = null;
+          if (!isPinned && qualityMode === "dynamic") {
+            targetQuality = "chunked";
+            dispatchPageQuality("chunked", true);
+          }
         }, 3500);
       }
-      setTimeout(() => reportVideoResolution(video), 800);
-      setTimeout(() => reportVideoResolution(video), 2000);
-      setTimeout(() => reportVideoResolution(video), 4500);
     });
-  }
-
-  function attemptQualityConfiguration() {
-    if (qualityMode === "auto" || qualityConfigured) return;
-    qualityConfigured = true;
-    dispatchPageQuality(targetQuality);
   }
 
   function dismissContentGate() {
     if (gateDismissed) return;
-    const gateButton = document.querySelector(".content-overlay-gate__allow-pointers button");
+    const gateButton = document.querySelector(
+      ".content-overlay-gate__allow-pointers button, [data-a-target='player-overlay-mature-accept']"
+    );
     if (gateButton) {
       gateDismissed = true;
       try { gateButton.click(); } catch (_) {}
@@ -298,6 +198,16 @@
         if (playPromise && typeof playPromise.catch === "function") {
           playPromise.catch(() => {
             video.muted = true;
+            if (!currentMuted) {
+              currentMuted = true;
+              try {
+                window.parent.postMessage({
+                  type: "PREVIEW_AUDIO_STATE",
+                  muted: true,
+                  volume: currentVolume
+                }, "*");
+              } catch (_) {}
+            }
             video.play().catch(() => {});
           });
         }
@@ -307,36 +217,12 @@
     dismissContentGate();
   }
 
-  // Observe DOM for the video element once
-  const observer = new MutationObserver(() => {
-    const video = document.querySelector("video");
-    if (video && video !== videoElement) {
-      videoElement = video;
-      attachVideoListeners(video);
-      applyAudioState(video);
-      try {
-        window.parent.postMessage({
-          type: "PREVIEW_FRAME_READY",
-          muted: currentMuted,
-          volume: currentVolume
-        }, "*");
-      } catch (_) {}
-    }
-    dismissContentGate();
-  });
-
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true
-  });
-
-  // Check immediately if video is already present
-  const existingVideo = document.querySelector("video");
-  if (existingVideo) {
-    videoElement = existingVideo;
-    attachVideoListeners(existingVideo);
-    applyAudioState(existingVideo);
-    if (!existingVideo.paused && existingVideo.currentTime > 0.05) {
+  function bindVideoElement(video) {
+    if (!video || video === videoElement) return;
+    videoElement = video;
+    attachVideoListeners(video);
+    applyAudioState(video);
+    if (!video.paused && video.currentTime > 0.05) {
       attemptQualityConfiguration();
     }
     try {
@@ -348,38 +234,115 @@
     } catch (_) {}
   }
 
-  // Periodic check only for video resolution updates
-  let resPollCount = 0;
-  const resInterval = setInterval(() => {
-    resPollCount++;
-    if (videoElement && videoElement.videoHeight) {
-      reportVideoResolution(videoElement);
+  // Observe DOM only until video is attached & playing (stays O(1) while videoElement is connected)
+  const observer = new MutationObserver(() => {
+    if (!videoElement || !videoElement.isConnected) {
+      const video = document.querySelector("video");
+      if (video) {
+        bindVideoElement(video);
+      }
     }
-    if (resPollCount >= 10) {
-      clearInterval(resInterval);
+    if (!gateDismissed && !firstFrameReported) {
+      dismissContentGate();
     }
-  }, 1000);
+  });
 
-  // Listen for messages from preview-core parent window and injected script
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true
+  });
+
+  const existingVideo = document.querySelector("video");
+  if (existingVideo) {
+    bindVideoElement(existingVideo);
+  }
+
+  // Forward extension keyboard shortcuts when focus is inside the iframe
+  const FORWARDED_KEYS = new Set(["Escape", "m", "M", "p", "P", "t", "T", "s", "S", "1", "2", "3", "4"]);
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!FORWARDED_KEYS.has(e.key)) return;
+    const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select" || (e.target && e.target.isContentEditable)) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      window.parent.postMessage({
+        type: "PREVIEW_KEY_ACTION",
+        key: e.key
+      }, "*");
+    } catch (_) {}
+  }, { capture: true });
+
+  // Listen for messages from preview-core parent window and injected page script
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (!data || typeof data !== "object") return;
 
-    if (data.type === "SP_PAGE_QUALITY_SET") {
-      console.log(`[Stream Previews] Stream quality applied by player: ${data.quality}`);
-      try {
-        window.parent.postMessage({
-          type: "PREVIEW_QUALITY_CONFIRMED",
-          quality: data.quality
-        }, "*");
-      } catch (_) {}
-    } else if (data.type === "PREVIEW_AUDIO_TOGGLE") {
+    if (event.source === window) {
+      if (data.type === "SP_PAGE_CONTROLLER_READY") {
+        controllerReady = true;
+        if (pendingControllerDispatch) {
+          const pending = pendingControllerDispatch;
+          pendingControllerDispatch = null;
+          dispatchPageQuality(pending.targetQuality, pending.force);
+        }
+      } else if (data.type === "SP_PAGE_QUALITY_SET") {
+        try {
+          window.parent.postMessage({
+            type: "PREVIEW_QUALITY_CONFIRMED",
+            quality: data.quality
+          }, "*");
+        } catch (_) {}
+      } else if (data.type === "SP_ADBLOCK_BG_REQ" && data.id && data.url) {
+        if (runtimeApi && typeof runtimeApi.sendMessage === "function") {
+          try {
+            Promise.resolve(
+              runtimeApi.sendMessage({
+                type: "SP_ADBLOCK_FETCH",
+                id: data.id,
+                url: data.url,
+                method: data.method || "GET",
+                headers: data.headers || {},
+                body: data.body || null,
+                timeout: data.timeout || 3200
+              })
+            )
+              .then((res) => {
+                window.postMessage({
+                  type: "SP_ADBLOCK_BG_RES",
+                  id: data.id,
+                  ok: Boolean(res && res.ok),
+                  status: (res && res.status) || 0,
+                  text: (res && res.text) || "",
+                  error: res && res.error
+                }, "*");
+              })
+              .catch((err) => {
+                window.postMessage({
+                  type: "SP_ADBLOCK_BG_RES",
+                  id: data.id,
+                  ok: false,
+                  status: 0,
+                  error: (err && err.message) || "Bridge error"
+                }, "*");
+              });
+          } catch (_) {}
+        }
+      }
+      return;
+    }
+
+    if (event.source !== window.parent) return;
+
+    if (data.type === "PREVIEW_AUDIO_TOGGLE") {
       currentMuted = !!data.muted;
       if (typeof data.volume === "number") {
         currentVolume = Math.max(0, Math.min(1, data.volume));
       }
 
-      const video = videoElement || document.querySelector("video");
+      const video = (videoElement && videoElement.isConnected) ? videoElement : document.querySelector("video");
       if (video) {
         applyAudioState(video);
       }
@@ -388,12 +351,25 @@
         qualityMode = data.qualityMode;
       }
       if (data.quality) {
-        targetQuality = sanitizeQuality(data.quality);
-        qualityConfigured = false;
-        dispatchPageQuality(targetQuality);
+        const nextQuality = sanitizeQuality(data.quality);
+        if (nextQuality === "chunked" || nextQuality === "source") {
+          isPinned = true;
+          if (dynamicBumpTimer) {
+            clearTimeout(dynamicBumpTimer);
+            dynamicBumpTimer = null;
+          }
+        } else if (nextQuality === "auto") {
+          if (dynamicBumpTimer) {
+            clearTimeout(dynamicBumpTimer);
+            dynamicBumpTimer = null;
+          }
+        }
+        targetQuality = nextQuality;
+        qualityConfigured = true;
+        dispatchPageQuality(targetQuality, true);
       }
     } else if (data.type === "PREVIEW_TRIGGER_PIP") {
-      const video = videoElement || document.querySelector("video");
+      const video = (videoElement && videoElement.isConnected) ? videoElement : document.querySelector("video");
       if (video) {
         if (document.pictureInPictureElement) {
           document.exitPictureInPicture().catch(() => {});

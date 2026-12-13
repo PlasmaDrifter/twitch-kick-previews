@@ -3,7 +3,7 @@
 **Fast, lightweight live video hover previews, individual volume sliders, multi-stream pinned overlays, and Play Together grid tiling for Firefox.**
 
 [![Firefox Add-on](https://img.shields.io/badge/Firefox-WebExtension%20MV2-FF7139?logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/stream-previews-twitch-kick/)
-[![Version](https://img.shields.io/badge/version-v0.7.0-38BDF8)](https://github.com/PlasmaDrifter/twitch-kick-previews/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.7.3-38BDF8)](https://github.com/PlasmaDrifter/twitch-kick-previews/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Twitch](https://img.shields.io/badge/Twitch-Supported-9146FF?logo=twitch&logoColor=white)](https://twitch.tv)
 [![Kick](https://img.shields.io/badge/Kick-Supported-22C55E)](https://kick.com)
@@ -98,10 +98,12 @@ twitch-kick-previews/
 │   ├── build.sh             # Packaging script
 │   ├── content/             # Core overlay controller and site detectors
 │   │   ├── kick.js          # Kick event delegation and channel extraction
-│   │   ├── player-frame.js  # Iframe video and audio controller
+│   │   ├── page-quality.js  # Page-world stream quality selector
+│   │   ├── player-frame.js  # Iframe video, audio, and message bridge
 │   │   ├── preview.css      # Overlay, header, slider, and tile styling
 │   │   ├── preview-core.js  # Multi-window DOM and state manager
-│   │   └── twitch.js        # Twitch event delegation and card selectors
+│   │   ├── twitch.js        # Twitch event delegation and card selectors
+│   │   └── twitch-adblock.js # Twitch preview ad-free HLS stream handler
 │   ├── icons/               # 16px to 128px icon assets
 │   ├── manifest.json        # Firefox MV3 manifest
 │   └── popup/               # Toolbar settings popup (HTML, CSS, JS)

@@ -7,6 +7,7 @@
   border: 1px solid rgba(255, 255, 255, 0.15);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85);
   overflow: hidden !important;
+  contain: layout style;
   display: flex !important;
   flex-direction: column !important;
   opacity: 0;
@@ -38,7 +39,11 @@
 .sp-window.sp-tiled {
   border-radius: 0 !important;
   box-shadow: none !important;
-  transition: left 0.2s ease, top 0.2s ease, width 0.2s ease, height 0.2s ease;
+  transition: left 0.18s ease, top 0.18s ease, width 0.18s ease, height 0.18s ease;
+}
+
+body.sp-resizing .sp-window.sp-tiled {
+  transition: none !important;
 }
 
 .sp-tiled-backdrop {
@@ -147,7 +152,7 @@
   flex-shrink: 0;
   line-height: 1.2;
   letter-spacing: 0.2px;
-  transition: all 0.2s ease;
+  transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .sp-quality-badge.source {
@@ -252,7 +257,7 @@
   padding: 0 4px;
   font-size: 11px;
   font-weight: 600;
-  transition: all 0.15s ease;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
   outline: none;
   box-sizing: border-box;
 }
@@ -272,8 +277,20 @@
   fill: currentColor;
 }
 
+.sp-btn-audio .sp-icon-unmuted {
+  display: none;
+}
+
 .sp-btn-audio.sp-audio-active {
   color: #22c55e;
+}
+
+.sp-btn-audio.sp-audio-active .sp-icon-muted {
+  display: none;
+}
+
+.sp-btn-audio.sp-audio-active .sp-icon-unmuted {
+  display: block;
 }
 
 .sp-btn-pin svg {
@@ -400,11 +417,14 @@ body.sp-dragging-active .sp-iframe {
   z-index: 1;
   pointer-events: none;
   opacity: 1;
-  transition: opacity 0.25s ease;
+  visibility: visible;
+  transition: opacity 0.25s ease, visibility 0s linear 0s;
 }
 
 .sp-loader.sp-loaded {
   opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s ease, visibility 0s linear 0.25s;
 }
 
 .sp-spinner {
@@ -414,6 +434,10 @@ body.sp-dragging-active .sp-iframe {
   border-top-color: #9146ff;
   border-radius: 50%;
   animation: sp-spin 0.7s linear infinite;
+}
+
+.sp-loader.sp-loaded .sp-spinner {
+  animation: none;
 }
 
 @keyframes sp-spin {
@@ -511,7 +535,7 @@ body.sp-dragging-active .sp-iframe {
   color: #efeff1;
   cursor: pointer;
   padding: 0;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
 }
 
 .sp-slot-btn:hover:not(.sp-slot-current) {
@@ -544,4 +568,16 @@ body.sp-dragging-active .sp-iframe {
 .sp-slot-btn.sp-slot-current .sp-slot-num {
   color: #22c55e;
   font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-window,
+  .sp-window.sp-tiled,
+  .sp-loader,
+  .sp-btn,
+  .sp-btn-pin svg,
+  .sp-slot-btn,
+  .sp-quality-badge {
+    transition: none !important;
+  }
 }

@@ -6,13 +6,13 @@
     "help", "dashboard", "settings", "home"
   ]);
 
-  const KICK_CARD_SELECTORS = [
-    ".group\\/card a[href^='/']",
-    "#sidebar-wrapper a[href^='/']",
-    "a[data-testid^='sidebar-']",
-    "a[href^='/'][class*='channel']",
-    "a[href^='/'][class*='stream']"
-  ].join(",");
+  const KICK_LINK_SELECTOR = "a[href^='/'], a[href^='https://kick.com/'], a[data-testid^='sidebar-']";
+  const SIDEBAR_SCOPE_SELECTOR = "#sidebar-wrapper, [data-testid^='sidebar-'], aside, #sidebar";
+  const KICK_CARD_CONTAINER_SELECTOR = ".group\\/card, [data-testid^='sidebar-']";
+
+  const TITLE_CACHE_TTL_MS = 120000;
+  const NEGATIVE_CACHE_TTL_MS = 30000;
+  const MAX_TITLE_CACHE = 100;
 
   function extractChannelFromUrl(url) {
     if (!url) return null;
@@ -33,68 +33,112 @@
   function isKickSidebarOffline(link) {
     const sidebarItem = link.closest("#sidebar-wrapper a, [data-testid^='sidebar-']");
     if (!sidebarItem) return false;
-    const text = sidebarItem.textContent || "";
-    if (text.includes("Offline")) return true;
+    if (sidebarItem.querySelector("[data-testid*='offline']")) return true;
+    const labels = sidebarItem.querySelectorAll("span, p, div");
+    for (let i = 0; i < labels.length; i++) {
+      const el = labels[i];
+      if (el.children.length === 0 && (el.textContent || "").trim().toLowerCase() === "offline") {
+        return true;
+      }
+    }
     return false;
   }
 
-  // Cache Kick stream titles for 2 minutes
   const kickTitleCache = new Map();
+  const inFlightTitles = new Map();
 
-  async function fetchKickStreamTitle(channel) {
+  function getCachedTitle(channel) {
     const cached = kickTitleCache.get(channel);
-    if (cached && (Date.now() - cached.time < 120000)) {
+    if (!cached) return null;
+    const ttl = cached.title ? TITLE_CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS;
+    if (Date.now() - cached.time < ttl) {
       return cached.title;
     }
+    kickTitleCache.delete(channel);
+    return null;
+  }
 
-    try {
-      const res = await fetch(`https://kick.com/api/v2/channels/${channel}`);
-      const data = await res.json();
-      const title = data?.livestream?.session_title || "";
-      if (title) {
-        kickTitleCache.set(channel, { title, time: Date.now() });
-      }
-      return title;
-    } catch (_) {
-      return "";
+  function setCachedTitle(channel, title) {
+    if (kickTitleCache.has(channel)) {
+      kickTitleCache.delete(channel);
+    } else if (kickTitleCache.size >= MAX_TITLE_CACHE) {
+      const oldestKey = kickTitleCache.keys().next().value;
+      if (oldestKey !== undefined) kickTitleCache.delete(oldestKey);
     }
+    kickTitleCache.set(channel, { title, time: Date.now() });
+  }
+
+  async function fetchKickStreamTitle(channel) {
+    const cached = getCachedTitle(channel);
+    if (cached !== null) return cached;
+
+    if (inFlightTitles.has(channel)) {
+      return inFlightTitles.get(channel);
+    }
+
+    const promise = (async () => {
+      try {
+        const res = await fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(channel)}`);
+        if (!res.ok) {
+          setCachedTitle(channel, "");
+          return "";
+        }
+        const data = await res.json();
+        const title = data?.livestream?.session_title || "";
+        setCachedTitle(channel, title);
+        return title;
+      } catch (_) {
+        setCachedTitle(channel, "");
+        return "";
+      } finally {
+        inFlightTitles.delete(channel);
+      }
+    })();
+
+    inFlightTitles.set(channel, promise);
+    return promise;
+  }
+
+  function getValidRect(el) {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return (r && r.width > 0 && r.height > 0) ? r : null;
   }
 
   let activeTarget = null;
 
   document.addEventListener("mouseover", (event) => {
-    const targetLink = event.target.closest(KICK_CARD_SELECTORS) || event.target.closest("a[href^='/']");
-    if (!targetLink) return;
+    if (event.target && event.target.closest && event.target.closest(".sp-window")) return;
+
+    const core = window.StreamPreviewCore;
+    if (!core || !core.config || !core.config.enabledKick) return;
+
+    const targetLink = event.target.closest(KICK_LINK_SELECTOR);
+    if (!targetLink || targetLink === activeTarget) return;
+
+    const inSidebar = targetLink.closest(SIDEBAR_SCOPE_SELECTOR);
+    if (core.config.sidebarOnly && !inSidebar) return;
 
     if (isKickSidebarOffline(targetLink)) return;
+
+    const isStreamContainer = inSidebar ||
+      targetLink.closest(".group\\/card, [class*='stream'], [class*='card']") ||
+      targetLink.querySelector("img, video");
+    if (!isStreamContainer) return;
 
     const channel = extractChannelFromUrl(targetLink.href);
     if (!channel) return;
 
-    // Verify it is inside a stream card or sidebar
-    const inSidebar = targetLink.closest("#sidebar-wrapper, [data-testid^='sidebar-'], aside, #sidebar");
-    const isSidebarOnly = !!(window.StreamPreviewCore && window.StreamPreviewCore.config && window.StreamPreviewCore.config.sidebarOnly);
-    if (isSidebarOnly && !inSidebar) {
-      return;
-    }
-
-    const inCard = inSidebar || targetLink.closest(".group\\/card, [class*='stream'], [class*='card']");
-    if (!inCard && !targetLink.querySelector("img, video")) {
-      // If it's a naked text link in comments or footer, don't trigger unless hover over thumbnail/card
-      return;
-    }
-
     activeTarget = targetLink;
-    let rect = (inCard || targetLink).getBoundingClientRect();
-    if (!rect || (rect.width === 0 && rect.height === 0) || (rect.top === 0 && rect.bottom === 0 && rect.left === 0 && rect.right === 0)) {
-      if (targetLink.firstElementChild) {
-        const fRect = targetLink.firstElementChild.getBoundingClientRect();
-        if (fRect.width > 0 && fRect.height > 0) {
-          rect = fRect;
-        }
-      }
-    }
-    if (!rect || (rect.width === 0 && rect.height === 0) || (rect.top === 0 && rect.bottom === 0 && rect.left === 0 && rect.right === 0)) {
+
+    // Resolve individual card/row element (never measure the entire sidebar container)
+    const cardEl = targetLink.closest(KICK_CARD_CONTAINER_SELECTOR) || targetLink;
+
+    let rect = getValidRect(cardEl) ||
+      getValidRect(targetLink) ||
+      getValidRect(targetLink.firstElementChild);
+
+    if (!rect) {
       rect = {
         left: event.clientX - 16,
         right: event.clientX + 16,
@@ -105,25 +149,23 @@
       };
     }
 
-    // Extract stream title if available on Kick card or sidebar
     let streamTitle = "";
-    if (inCard) {
-      // 1. Kick exact livestream title attribute: data-testid="livestream-title"
-      const liveTitleEl = inCard.querySelector('[data-testid="livestream-title"]');
-      if (liveTitleEl) {
-        streamTitle = (liveTitleEl.getAttribute("title") || liveTitleEl.textContent || "").trim();
-      }
+    let hasExactLiveTitle = false;
 
-      // 2. Fallbacks for directory cards
-      if (!streamTitle) {
-        const titleEl = inCard.querySelector(
-          "span[title]:not([class*='viewer']):not([class*='badge']), a[title]:not([href*='/video']):not([href*='/category']):not([href*='/profile']), h3, h4"
-        );
-        if (titleEl) {
-          const candidate = (titleEl.getAttribute("title") || titleEl.textContent || "").trim();
-          if (candidate && !/^\d+([,\.]\d+)?[kK]?(\s*viewers?)?$/i.test(candidate)) {
-            streamTitle = candidate;
-          }
+    const liveTitleEl = cardEl.querySelector('[data-testid="livestream-title"]');
+    if (liveTitleEl) {
+      streamTitle = (liveTitleEl.getAttribute("title") || liveTitleEl.textContent || "").trim();
+      if (streamTitle) hasExactLiveTitle = true;
+    }
+
+    if (!streamTitle && cardEl !== targetLink) {
+      const titleEl = cardEl.querySelector(
+        "span[title]:not([class*='viewer']):not([class*='badge']), a[title]:not([href*='/video']):not([href*='/category']):not([href*='/profile']), h3, h4"
+      );
+      if (titleEl) {
+        const candidate = (titleEl.getAttribute("title") || titleEl.textContent || "").trim();
+        if (candidate && !/^\d+([,\.]\d+)?[kK]?(\s*viewers?)?$/i.test(candidate)) {
+          streamTitle = candidate;
         }
       }
     }
@@ -135,7 +177,6 @@
       }
     }
 
-    // Clean up: filter out numeric viewer counts or channel name duplicates
     if (streamTitle) {
       if (/^\d+([,\.]\d+)?[kK]?(\s*viewers?)?$/i.test(streamTitle)) {
         streamTitle = "";
@@ -148,14 +189,17 @@
       }
     }
 
-    window.StreamPreviewCore.requestPreview("kick", channel, rect, streamTitle);
+    const cachedTitle = getCachedTitle(channel);
+    const initialTitle = cachedTitle || streamTitle;
+    const needsLiveTitle = cachedTitle === null && (!!inSidebar || !hasExactLiveTitle);
 
-    // Fetch real live broadcast title via Kick public channel API
-    fetchKickStreamTitle(channel).then((liveTitle) => {
-      if (liveTitle && liveTitle !== streamTitle) {
-        window.StreamPreviewCore.updateStreamTitle("kick", channel, liveTitle);
-      }
-    }).catch(() => {});
+    core.requestPreview("kick", channel, rect, initialTitle, needsLiveTitle ? () => {
+      fetchKickStreamTitle(channel).then((liveTitle) => {
+        if (liveTitle && liveTitle !== initialTitle && window.StreamPreviewCore) {
+          window.StreamPreviewCore.updateStreamTitle("kick", channel, liveTitle);
+        }
+      }).catch(() => {});
+    } : null);
   }, { passive: true });
 
   document.addEventListener("mouseout", (event) => {
@@ -164,10 +208,21 @@
     const related = event.relatedTarget;
     if (related && activeTarget.contains(related)) return;
 
-    // Check if moving into any preview window
-    if (related && related.closest && related.closest(".sp-window")) return;
+    if (related && related.closest && related.closest(".sp-window")) {
+      activeTarget = null;
+      return;
+    }
 
     activeTarget = null;
-    window.StreamPreviewCore.scheduleHide();
+    if (window.StreamPreviewCore) {
+      window.StreamPreviewCore.scheduleHide();
+    }
   }, { passive: true });
+
+  const clearTargetOnOutsideClick = (event) => {
+    if (event.target && event.target.closest && event.target.closest(".sp-window")) return;
+    activeTarget = null;
+  };
+  document.addEventListener("click", clearTargetOnOutsideClick, { capture: true });
+  document.addEventListener("auxclick", clearTargetOnOutsideClick, { capture: true });
 })();

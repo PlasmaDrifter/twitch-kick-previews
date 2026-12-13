@@ -2,6 +2,7 @@
   if (window.StreamPreviewCore) return;
 
   const storageApi = typeof browser !== "undefined" ? browser.storage : chrome.storage;
+  const SVG_NS = "http://www.w3.org/2000/svg";
 
   const SIZE_PRESETS = [
     { label: "S", width: 360 },
@@ -17,8 +18,196 @@
     "jobs", "legal", "categories", "following", "browse", "video",
     "terms-of-service", "privacy-policy", "community-guidelines",
     "dmca", "support", "about", "press", "careers", "help", "dashboard",
-    "home"
+    "home", "moderator", "store", "bits", "gifts", "security", "user",
+    "u", "clip", "clips", "schedule", "broadcast", "extensions",
+    "creatorcamp", "embed"
   ]);
+
+  const ALLOWED_PLAYER_ORIGINS = new Set([
+    "https://player.twitch.tv",
+    "https://player.kick.com"
+  ]);
+
+  function createEl(tag, className = "", attrs = null, text = "") {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        node.setAttribute(k, v);
+      }
+    }
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function createSvg(className, viewBox, shapes, strokeMode = false) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    if (className) svg.setAttribute("class", className);
+    svg.setAttribute("viewBox", viewBox);
+    if (strokeMode) {
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-linecap", "round");
+      svg.setAttribute("stroke-linejoin", "round");
+    }
+    for (const shape of shapes) {
+      const child = document.createElementNS(SVG_NS, shape.tag);
+      for (const [k, v] of Object.entries(shape.attrs)) {
+        child.setAttribute(k, v);
+      }
+      svg.appendChild(child);
+    }
+    return svg;
+  }
+
+  function buildWindowTemplate() {
+    const container = createEl("div", "sp-window");
+
+    // Header
+    const header = createEl("div", "sp-header");
+    const headerLeft = createEl("div", "sp-header-left");
+    headerLeft.appendChild(createEl("span", "sp-dot"));
+    headerLeft.appendChild(createEl("span", "sp-channel-name"));
+    headerLeft.appendChild(createEl("span", "sp-quality-badge", { title: "Stream Quality" }, "Auto"));
+    headerLeft.appendChild(createEl("span", "sp-stream-title"));
+
+    const headerRight = createEl("div", "sp-header-right");
+
+    const togetherBtn = createEl("button", "sp-btn sp-btn-together", {
+      type: "button",
+      title: "Play Together (Fill Screen)"
+    });
+    togetherBtn.appendChild(createSvg("", "0 0 24 24", [
+      { tag: "path", attrs: { d: "M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z" } }
+    ]));
+
+    const pinBtn = createEl("button", "sp-btn sp-btn-pin", {
+      type: "button",
+      title: "Pin / Detach (P)"
+    });
+    pinBtn.appendChild(createSvg("", "0 0 24 24", [
+      { tag: "path", attrs: { d: "M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z" } }
+    ]));
+
+    const sizeBtn = createEl("button", "sp-btn sp-btn-size", {
+      type: "button",
+      title: "Cycle Size"
+    });
+
+    const swapBtn = createEl("button", "sp-btn sp-btn-swap", {
+      type: "button",
+      title: "Swap Position (S)"
+    });
+    swapBtn.appendChild(createSvg("sp-icon-swap-h", "0 0 24 24", [
+      { tag: "path", attrs: { d: "M4 8h16M15 4l5 4-5 4M20 16H4M9 12l-5 4 5 4", "stroke-width": "2.5" } }
+    ], true));
+    swapBtn.appendChild(createSvg("sp-icon-swap-v", "0 0 24 24", [
+      { tag: "path", attrs: { d: "M8 20V4M4 9l4-5 4 5M16 4v16M12 15l4 5 4-5", "stroke-width": "2.5" } }
+    ], true));
+    swapBtn.appendChild(createSvg("sp-icon-promote", "0 0 24 24", [
+      { tag: "path", attrs: { d: "M20 12H4M11 19l-7-7 7-7", "stroke-width": "2.8" } }
+    ], true));
+    swapBtn.appendChild(createSvg("sp-icon-cycle", "0 0 24 24", [
+      { tag: "path", attrs: { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5", "stroke-width": "2.5" } }
+    ], true));
+    swapBtn.appendChild(createSvg("sp-icon-grid", "0 0 24 24", [
+      { tag: "polyline", attrs: { points: "5 9 2 12 5 15", "stroke-width": "2.2" } },
+      { tag: "polyline", attrs: { points: "9 5 12 2 15 5", "stroke-width": "2.2" } },
+      { tag: "polyline", attrs: { points: "15 19 12 22 9 19", "stroke-width": "2.2" } },
+      { tag: "polyline", attrs: { points: "19 9 22 12 19 15", "stroke-width": "2.2" } },
+      { tag: "line", attrs: { x1: "2", y1: "12", x2: "22", y2: "12", "stroke-width": "2.2" } },
+      { tag: "line", attrs: { x1: "12", y1: "2", x2: "12", y2: "22", "stroke-width": "2.2" } }
+    ], true));
+
+    const volumeGroup = createEl("div", "sp-volume-group");
+    const audioBtn = createEl("button", "sp-btn sp-btn-audio", {
+      type: "button",
+      title: "Unmute (M)"
+    });
+    audioBtn.appendChild(createSvg("sp-icon-muted", "0 0 24 24", [
+      {
+        tag: "path",
+        attrs: {
+          d: "M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73 4.27 3zM12 4L9.91 6.09 12 8.18V4z"
+        }
+      }
+    ]));
+    audioBtn.appendChild(createSvg("sp-icon-unmuted", "0 0 24 24", [
+      {
+        tag: "path",
+        attrs: {
+          d: "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"
+        }
+      }
+    ]));
+
+    const volumeSlider = createEl("input", "sp-volume-slider", {
+      type: "range",
+      min: "0",
+      max: "100",
+      step: "2",
+      value: "80",
+      title: "Volume"
+    });
+    volumeGroup.appendChild(audioBtn);
+    volumeGroup.appendChild(volumeSlider);
+
+    const closeBtn = createEl("button", "sp-btn sp-btn-close", {
+      type: "button",
+      title: "Close (Esc)"
+    });
+    closeBtn.appendChild(createSvg("", "0 0 24 24", [
+      { tag: "path", attrs: { d: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" } }
+    ]));
+
+    headerRight.appendChild(togetherBtn);
+    headerRight.appendChild(pinBtn);
+    headerRight.appendChild(sizeBtn);
+    headerRight.appendChild(swapBtn);
+    headerRight.appendChild(volumeGroup);
+    headerRight.appendChild(closeBtn);
+
+    header.appendChild(headerLeft);
+    header.appendChild(headerRight);
+
+    // Slot picker
+    const slotPicker = createEl("div", "sp-slot-picker");
+    slotPicker.appendChild(createEl("div", "sp-slot-title", null, "Move to Slot"));
+    const slotGrid = createEl("div", "sp-slot-grid");
+    const slots = [
+      { slot: "0", title: "Top-Left (1)", name: "TL", num: "1" },
+      { slot: "1", title: "Top-Right (2)", name: "TR", num: "2" },
+      { slot: "2", title: "Bottom-Left (3)", name: "BL", num: "3" },
+      { slot: "3", title: "Bottom-Right (4)", name: "BR", num: "4" }
+    ];
+    for (const s of slots) {
+      const btn = createEl("button", "sp-slot-btn", {
+        type: "button",
+        "data-slot": s.slot,
+        title: s.title
+      });
+      btn.appendChild(createEl("span", "sp-slot-name", null, s.name));
+      btn.appendChild(createEl("span", "sp-slot-num", null, s.num));
+      slotGrid.appendChild(btn);
+    }
+    slotPicker.appendChild(slotGrid);
+
+    // Body
+    const body = createEl("div", "sp-body");
+    const loader = createEl("div", "sp-loader");
+    loader.appendChild(createEl("div", "sp-spinner"));
+    const iframe = createEl("iframe", "sp-iframe", {
+      allowfullscreen: "",
+      allow: "autoplay *; fullscreen *; encrypted-media *; picture-in-picture *"
+    });
+    body.appendChild(loader);
+    body.appendChild(iframe);
+
+    container.appendChild(header);
+    container.appendChild(slotPicker);
+    container.appendChild(body);
+    return container;
+  }
 
   class PreviewWindow {
     constructor(core, isPinnedMode = false) {
@@ -28,10 +217,16 @@
       this.hasUserAdjustedAudio = false;
       this.channel = null;
       this.platform = null;
+      this.streamTitle = "";
       this.isMuted = true;
       this.currentVolume = 0.8;
       this.width = core.config.previewWidth;
       this.savedFloatingRect = null;
+      this.showStartTime = 0;
+      this.lastReportedLoadTime = null;
+      this.currentQualityLabel = "Auto";
+      this.awaitingNewFrame = false;
+      this.audioSyncTimers = [];
 
       this.container = null;
       this.header = null;
@@ -49,88 +244,17 @@
       this.swapBtn = null;
       this.sizeBtn = null;
       this.closeBtn = null;
+      this.slotPicker = null;
+      this.slotBtns = null;
 
       this.createDOM();
     }
 
     createDOM() {
-      const container = document.createElement("div");
-      container.className = `sp-window ${this.isPinned ? "sp-pinned-window" : ""}`;
-      container.innerHTML = `
-        <div class="sp-header">
-          <div class="sp-header-left">
-            <span class="sp-dot"></span>
-            <span class="sp-channel-name"></span>
-            <span class="sp-quality-badge" title="Stream Quality">Auto</span>
-            <span class="sp-stream-title"></span>
-          </div>
-          <div class="sp-header-right">
-            <button class="sp-btn sp-btn-together" type="button" title="Play Together (Fill Screen)">
-              <svg viewBox="0 0 24 24"><path d="M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z"/></svg>
-            </button>
-            <button class="sp-btn sp-btn-pin" type="button" title="Pin / Detach (P)">
-              <svg viewBox="0 0 24 24"><path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z"/></svg>
-            </button>
-            <button class="sp-btn sp-btn-size" type="button" title="Cycle Size"></button>
-            <button class="sp-btn sp-btn-swap" type="button" title="Swap Position (S)">
-              <svg class="sp-icon-swap-h" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 8h16M15 4l5 4-5 4M20 16H4M9 12l-5 4 5 4"/>
-              </svg>
-              <svg class="sp-icon-swap-v" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M8 20V4M4 9l4-5 4 5M16 4v16M12 15l4 5 4-5"/>
-              </svg>
-              <svg class="sp-icon-promote" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 12H4M11 19l-7-7 7-7"/>
-              </svg>
-              <svg class="sp-icon-cycle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5"/>
-              </svg>
-              <svg class="sp-icon-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="5 9 2 12 5 15"/>
-                <polyline points="9 5 12 2 15 5"/>
-                <polyline points="15 19 12 22 9 19"/>
-                <polyline points="19 9 22 12 19 15"/>
-                <line x1="2" y1="12" x2="22" y2="12"/>
-                <line x1="12" y1="2" x2="12" y2="22"/>
-              </svg>
-            </button>
-            <div class="sp-volume-group">
-              <button class="sp-btn sp-btn-audio" type="button" title="Unmute (M)"></button>
-              <input type="range" class="sp-volume-slider" min="0" max="100" step="2" value="80" title="Volume">
-            </div>
-            <button class="sp-btn sp-btn-close" type="button" title="Close (Esc)">
-              <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-            </button>
-          </div>
-        </div>
-        <div class="sp-slot-picker">
-          <div class="sp-slot-title">Move to Slot</div>
-          <div class="sp-slot-grid">
-            <button type="button" class="sp-slot-btn" data-slot="0" title="Top-Left (1)">
-              <span class="sp-slot-name">TL</span>
-              <span class="sp-slot-num">1</span>
-            </button>
-            <button type="button" class="sp-slot-btn" data-slot="1" title="Top-Right (2)">
-              <span class="sp-slot-name">TR</span>
-              <span class="sp-slot-num">2</span>
-            </button>
-            <button type="button" class="sp-slot-btn" data-slot="2" title="Bottom-Left (3)">
-              <span class="sp-slot-name">BL</span>
-              <span class="sp-slot-num">3</span>
-            </button>
-            <button type="button" class="sp-slot-btn" data-slot="3" title="Bottom-Right (4)">
-              <span class="sp-slot-name">BR</span>
-              <span class="sp-slot-num">4</span>
-            </button>
-          </div>
-        </div>
-        <div class="sp-body">
-          <div class="sp-loader">
-            <div class="sp-spinner"></div>
-          </div>
-          <iframe class="sp-iframe" allowfullscreen allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *"></iframe>
-        </div>
-      `;
+      const container = this.core.getWindowTemplate().cloneNode(true);
+      if (this.isPinned) {
+        container.classList.add("sp-pinned-window");
+      }
 
       container.style.left = "-9999px";
       container.style.top = "-9999px";
@@ -156,29 +280,23 @@
       this.sizeBtn = container.querySelector(".sp-btn-size");
       this.closeBtn = container.querySelector(".sp-btn-close");
       this.slotPicker = container.querySelector(".sp-slot-picker");
+      this.slotBtns = this.slotPicker.querySelectorAll(".sp-slot-btn");
 
-      const slotBtns = this.slotPicker.querySelectorAll(".sp-slot-btn");
-      slotBtns.forEach((btn) => {
+      const stopEventPropagation = (e) => e.stopPropagation();
+
+      this.slotBtns.forEach((btn) => {
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
           const slotIdx = parseInt(btn.dataset.slot, 10);
           this.core.moveStreamToSlot(this, slotIdx);
           this.closeSlotPicker();
         });
-        btn.addEventListener("pointerdown", (e) => {
-          e.stopPropagation();
-        });
-        btn.addEventListener("mousedown", (e) => {
-          e.stopPropagation();
-        });
+        btn.addEventListener("pointerdown", stopEventPropagation);
+        btn.addEventListener("mousedown", stopEventPropagation);
       });
 
-      this.slotPicker.addEventListener("pointerdown", (e) => {
-        e.stopPropagation();
-      });
-      this.slotPicker.addEventListener("mousedown", (e) => {
-        e.stopPropagation();
-      });
+      this.slotPicker.addEventListener("pointerdown", stopEventPropagation);
+      this.slotPicker.addEventListener("mousedown", stopEventPropagation);
 
       this.applySize(this.width);
       this.updateAudioButtonUI();
@@ -203,21 +321,10 @@
         this.sendAudioMessage();
       });
 
-      this.volumeGroup.addEventListener("pointerdown", (e) => {
-        e.stopPropagation();
-      });
-
-      this.volumeGroup.addEventListener("mousedown", (e) => {
-        e.stopPropagation();
-      });
-
-      this.volumeSlider.addEventListener("pointerdown", (e) => {
-        e.stopPropagation();
-      });
-
-      this.volumeSlider.addEventListener("mousedown", (e) => {
-        e.stopPropagation();
-      });
+      this.volumeGroup.addEventListener("pointerdown", stopEventPropagation);
+      this.volumeGroup.addEventListener("mousedown", stopEventPropagation);
+      this.volumeSlider.addEventListener("pointerdown", stopEventPropagation);
+      this.volumeSlider.addEventListener("mousedown", stopEventPropagation);
 
       this.pinBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -268,19 +375,31 @@
       });
 
       this.iframe.addEventListener("load", () => {
-        this.loader.classList.add("sp-loaded");
-        if (this.showStartTime && !this.lastReportedLoadTime) {
-          const elapsedMs = Math.round(performance.now() - this.showStartTime);
-          const elapsedSec = (elapsedMs / 1000).toFixed(2);
-          this.lastReportedLoadTime = elapsedSec;
-          const currentLabel = (this.qualityBadgeEl && this.qualityBadgeEl.textContent ? this.qualityBadgeEl.textContent.split(" ")[0] : "Ready");
-          this.updateQualityBadge(currentLabel, elapsedSec);
-          console.log(`[Stream Previews] Hover preview ready in ${elapsedMs}ms (${elapsedSec}s) for ${this.channel || "stream"}`);
+        if (!this.channel || !this.iframe || this.iframe.getAttribute("src") === "about:blank") {
+          return;
         }
+        this.awaitingNewFrame = false;
+        this.loader.classList.add("sp-loaded");
         this.sendAudioMessage();
-        setTimeout(() => this.sendAudioMessage(), 400);
-        setTimeout(() => this.sendAudioMessage(), 1200);
+        this.clearAudioSyncTimers();
+        this.audioSyncTimers.push(
+          setTimeout(() => this.sendAudioMessage(), 400),
+          setTimeout(() => this.sendAudioMessage(), 1200)
+        );
       });
+    }
+
+    clearAudioSyncTimers() {
+      for (let i = 0; i < this.audioSyncTimers.length; i++) {
+        clearTimeout(this.audioSyncTimers[i]);
+      }
+      this.audioSyncTimers.length = 0;
+    }
+
+    getPlayerTargetOrigin() {
+      if (this.platform === "twitch") return "https://player.twitch.tv";
+      if (this.platform === "kick") return "https://player.kick.com";
+      return "*";
     }
 
     setupHeaderDrag() {
@@ -290,6 +409,8 @@
       let currentDropTarget = null;
       let startX = 0, startY = 0;
       let initLeft = 0, initTop = 0;
+      let cachedWidth = 0, cachedHeight = 0;
+      let cachedTileRects = null;
 
       const onPointerMove = (e) => {
         if (!isDragging) return;
@@ -305,15 +426,24 @@
           if (isTiledDrag) {
             this.container.classList.add("sp-drag-source");
             this.core.closeAllSlotPickers();
+            cachedTileRects = [];
+            for (const otherWin of this.core.pinnedWindows) {
+              if (otherWin === this || !otherWin.container || !otherWin.container.classList.contains("sp-tiled")) continue;
+              cachedTileRects.push({
+                win: otherWin,
+                rect: otherWin.container.getBoundingClientRect()
+              });
+            }
           } else {
             if (this.core.isTiled) {
               this.core.isTiled = false;
               this.core.updateTiledLayout();
             }
-
             if (!this.isPinned) {
               this.core.promoteToPinned(this);
             }
+            cachedWidth = this.container.offsetWidth;
+            cachedHeight = this.container.offsetHeight;
           }
         }
 
@@ -321,12 +451,14 @@
           const x = e.clientX;
           const y = e.clientY;
           let foundTarget = null;
-          for (const otherWin of this.core.pinnedWindows) {
-            if (otherWin === this) continue;
-            const r = otherWin.container.getBoundingClientRect();
-            if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-              foundTarget = otherWin;
-              break;
+          if (cachedTileRects) {
+            for (let i = 0; i < cachedTileRects.length; i++) {
+              const entry = cachedTileRects[i];
+              const r = entry.rect;
+              if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+                foundTarget = entry.win;
+                break;
+              }
             }
           }
 
@@ -340,11 +472,8 @@
             }
           }
         } else {
-          const newW = this.container.offsetWidth;
-          const newH = this.container.offsetHeight;
-          const clampedX = Math.max(4, Math.min(window.innerWidth - newW - 4, initLeft + dx));
-          const clampedY = Math.max(4, Math.min(window.innerHeight - newH - 4, initTop + dy));
-
+          const clampedX = Math.max(4, Math.min(window.innerWidth - cachedWidth - 4, initLeft + dx));
+          const clampedY = Math.max(4, Math.min(window.innerHeight - cachedHeight - 4, initTop + dy));
           this.container.style.left = `${clampedX}px`;
           this.container.style.top = `${clampedY}px`;
         }
@@ -353,6 +482,7 @@
       const onPointerEnd = (e) => {
         if (!isDragging) return;
         isDragging = false;
+        cachedTileRects = null;
 
         try {
           if (this.header.hasPointerCapture(e.pointerId)) {
@@ -369,7 +499,7 @@
         this.header.removeEventListener("pointercancel", onPointerEnd);
 
         for (const w of this.core.pinnedWindows) {
-          w.container.classList.remove("sp-drop-target");
+          if (w.container) w.container.classList.remove("sp-drop-target");
         }
 
         if (isTiledDrag && hasMoved && currentDropTarget) {
@@ -384,10 +514,19 @@
       };
 
       this.header.addEventListener("pointerdown", (e) => {
-        if (e.target.closest(".sp-header-right") || e.target.closest("button") || e.target.closest("input") || e.target.closest(".sp-volume-group") || e.target.closest(".sp-slot-picker") || e.button !== 0) return;
+        if (
+          e.target.closest(".sp-header-right") ||
+          e.target.closest("button") ||
+          e.target.closest("input") ||
+          e.target.closest(".sp-volume-group") ||
+          e.target.closest(".sp-slot-picker") ||
+          e.button !== 0
+        ) {
+          return;
+        }
         isDragging = true;
         hasMoved = false;
-        isTiledDrag = this.core.isTiled && this.core.pinnedWindows.size >= 2;
+        isTiledDrag = this.core.isTiled && this.container.classList.contains("sp-tiled") && this.core.pinnedWindows.size >= 2;
         currentDropTarget = null;
         startX = e.clientX;
         startY = e.clientY;
@@ -413,8 +552,7 @@
       this.core.closeAllSlotPickers(this);
       const pinned = Array.from(this.core.pinnedWindows);
       const currentSlot = pinned.indexOf(this);
-      const buttons = this.slotPicker.querySelectorAll(".sp-slot-btn");
-      buttons.forEach((btn) => {
+      this.slotBtns.forEach((btn) => {
         const slotIdx = parseInt(btn.dataset.slot, 10);
         btn.classList.toggle("sp-slot-current", slotIdx === currentSlot);
       });
@@ -451,7 +589,7 @@
       this.width = clampedWidth;
       this.container.style.width = `${clampedWidth}px`;
 
-      let currentPreset = SIZE_PRESETS.find(p => Math.abs(p.width - clampedWidth) < 30);
+      const currentPreset = SIZE_PRESETS.find((p) => Math.abs(p.width - clampedWidth) < 30);
       const label = currentPreset ? `${currentPreset.label} ${clampedWidth}p` : `${clampedWidth}p`;
       this.sizeBtn.textContent = label;
     }
@@ -475,30 +613,25 @@
       if (!this.audioBtn || !this.volumeSlider) return;
 
       const pct = Math.round(this.currentVolume * 100);
+      const mutedState = this.isMuted || this.currentVolume <= 0;
 
-      if (this.isMuted || this.currentVolume <= 0) {
+      if (mutedState) {
         this.audioBtn.classList.remove("sp-audio-active");
         this.audioBtn.title = "Unmute (M)";
         this.volumeGroup.classList.remove("sp-unmuted");
-        this.volumeSlider.value = 0;
+        if (Number(this.volumeSlider.value) !== 0) {
+          this.volumeSlider.value = 0;
+        }
         this.volumeSlider.title = `Muted (${pct}%)`;
-        this.audioBtn.innerHTML = `
-          <svg viewBox="0 0 24 24">
-            <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73 4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>
-          </svg>
-        `;
       } else {
         this.audioBtn.classList.add("sp-audio-active");
         this.audioBtn.title = "Mute (M)";
         this.volumeGroup.classList.add("sp-unmuted");
         this.volumeGroup.style.setProperty("--vol-fill", `${pct}%`);
-        this.volumeSlider.value = pct;
+        if (Number(this.volumeSlider.value) !== pct) {
+          this.volumeSlider.value = pct;
+        }
         this.volumeSlider.title = `Volume: ${pct}%`;
-        this.audioBtn.innerHTML = `
-          <svg viewBox="0 0 24 24">
-            <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
-          </svg>
-        `;
       }
     }
 
@@ -512,35 +645,35 @@
     }
 
     sendAudioMessage() {
-      if (this.iframe && this.iframe.contentWindow) {
-        try {
-          // Extension internal message for player-frame.js (controls direct video element & Kick)
-          this.iframe.contentWindow.postMessage({
-            type: "PREVIEW_AUDIO_TOGGLE",
-            muted: this.isMuted,
-            volume: this.currentVolume
-          }, "*");
+      if (!this.channel || !this.iframe || !this.iframe.contentWindow) return;
+      const targetOrigin = this.getPlayerTargetOrigin();
+      try {
+        this.iframe.contentWindow.postMessage({
+          type: "PREVIEW_AUDIO_TOGGLE",
+          muted: this.isMuted,
+          volume: this.currentVolume
+        }, targetOrigin);
 
-          // Native Twitch Embed Player Proxy protocol (controls Twitch internal player state)
+        if (this.platform === "twitch") {
           this.iframe.contentWindow.postMessage({
             eventName: 10, // SetMuted
             params: this.isMuted,
             namespace: "twitch-embed-player-proxy"
-          }, "*");
+          }, targetOrigin);
           this.iframe.contentWindow.postMessage({
             eventName: 11, // SetVolume
             params: this.currentVolume,
             namespace: "twitch-embed-player-proxy"
-          }, "*");
+          }, targetOrigin);
           if (!this.isMuted) {
             this.iframe.contentWindow.postMessage({
               eventName: 3, // Play
               params: null,
               namespace: "twitch-embed-player-proxy"
-            }, "*");
+            }, targetOrigin);
           }
-        } catch (_) {}
-      }
+        }
+      } catch (_) {}
     }
 
     toggleAudio() {
@@ -591,17 +724,16 @@
     }
 
     sendQualityMessage(quality) {
-      if (this.iframe && this.iframe.contentWindow) {
-        try {
-          const qMode = this.core.config.previewQualityMode || "fast";
-          const target = quality || (this.isPinned ? "chunked" : (qMode === "auto" ? "auto" : "480p"));
-          this.iframe.contentWindow.postMessage({
-            type: "PREVIEW_SET_QUALITY",
-            qualityMode: qMode,
-            quality: target
-          }, "*");
-        } catch (_) {}
-      }
+      if (!this.channel || !this.iframe || !this.iframe.contentWindow) return;
+      try {
+        const qMode = this.core.config.previewQualityMode || "fast";
+        const target = quality || (this.isPinned ? "chunked" : (qMode === "auto" ? "auto" : "480p"));
+        this.iframe.contentWindow.postMessage({
+          type: "PREVIEW_SET_QUALITY",
+          qualityMode: qMode,
+          quality: target
+        }, this.getPlayerTargetOrigin());
+      } catch (_) {}
     }
 
     updateQualityBadge(label, loadTimeSec = null) {
@@ -612,6 +744,7 @@
       }
       this.qualityBadgeEl.style.display = "";
       const cleanLabel = String(label).trim();
+      this.currentQualityLabel = cleanLabel;
       if (loadTimeSec) {
         this.lastReportedLoadTime = loadTimeSec;
       }
@@ -621,7 +754,7 @@
       if (qMode === "fast") {
         modeDesc = "Lite (480p) - Low bandwidth for multiple streams / slower connections";
       } else if (qMode === "dynamic") {
-        modeDesc = "Dynamic - 480p preview, auto-upgrades to Source after 3s";
+        modeDesc = "Dynamic - 480p preview, auto-upgrades to Source after 3.5s";
       } else {
         modeDesc = "Auto - Adaptive bitrate (1080p source)";
       }
@@ -633,14 +766,14 @@
         this.qualityBadgeEl.textContent = cleanLabel;
         this.qualityBadgeEl.title = modeDesc;
       }
-      if (cleanLabel.toLowerCase() === "source" || cleanLabel === "1080p") {
-        this.qualityBadgeEl.classList.add("source");
-      } else {
-        this.qualityBadgeEl.classList.remove("source");
-      }
+
+      const lower = cleanLabel.toLowerCase();
+      const isSource = lower === "source" || cleanLabel === "1080p" || cleanLabel === "1440p" || cleanLabel === "2160p";
+      this.qualityBadgeEl.classList.toggle("source", isSource);
     }
 
     show(platform, channel, x, y, initialMuted = undefined, initialVolume = undefined, streamTitle = "") {
+      this.clearAudioSyncTimers();
       this.channel = channel;
       this.platform = platform;
       this.streamTitle = streamTitle || "";
@@ -674,9 +807,7 @@
       const qMode = this.core.config.previewQualityMode || "fast";
       if (this.isPinned) {
         this.updateQualityBadge("Source");
-      } else if (qMode === "fast") {
-        this.updateQualityBadge("480p");
-      } else if (qMode === "dynamic") {
+      } else if (qMode === "fast" || qMode === "dynamic") {
         this.updateQualityBadge("480p");
       } else {
         this.updateQualityBadge("Auto");
@@ -686,6 +817,7 @@
       this.container.style.top = `${Math.round(y)}px`;
 
       this.loader.classList.remove("sp-loaded");
+      this.awaitingNewFrame = true;
       this.iframe.src = this.buildPlayerUrl(platform, channel);
 
       this.container.classList.add("sp-visible");
@@ -704,12 +836,16 @@
     }
 
     destroy() {
+      this.clearAudioSyncTimers();
+      this.channel = null;
+      this.platform = null;
       if (this.iframe) {
         this.iframe.src = "about:blank";
       }
       if (this.container && this.container.parentNode) {
         this.container.parentNode.removeChild(this.container);
       }
+      this.iframe = null;
       this.container = null;
     }
   }
@@ -739,11 +875,61 @@
       this.topZIndex = 2147483640;
       this.savedHostVideoState = null;
       this.tiledBackdrop = null;
+      this.windowTemplate = null;
+      this.preconnectInjected = false;
+      this.cachedTopNavOffset = null;
 
       this.enterTimer = null;
       this.leaveTimer = null;
+      this.cleanupTimer = null;
+      this.pendingPreview = null;
 
       this.initStorage();
+    }
+
+    getWindowTemplate() {
+      if (!this.windowTemplate) {
+        this.windowTemplate = buildWindowTemplate();
+      }
+      return this.windowTemplate;
+    }
+
+    ensurePreconnect() {
+      if (this.preconnectInjected || !document.head) return;
+      const host = window.location.hostname;
+      let origin = null;
+      if ((host === "twitch.tv" || host.endsWith(".twitch.tv")) && this.config.enabledTwitch) {
+        origin = "https://player.twitch.tv";
+      } else if ((host === "kick.com" || host.endsWith(".kick.com")) && this.config.enabledKick) {
+        origin = "https://player.kick.com";
+      }
+      if (!origin) return;
+
+      this.preconnectInjected = true;
+      try {
+        const dnsPrefetch = document.createElement("link");
+        dnsPrefetch.rel = "dns-prefetch";
+        dnsPrefetch.href = origin;
+        document.head.appendChild(dnsPrefetch);
+
+        const preconnect = document.createElement("link");
+        preconnect.rel = "preconnect";
+        preconnect.href = origin;
+        document.head.appendChild(preconnect);
+      } catch (_) {}
+    }
+
+    findWindowBySource(source) {
+      if (!source) return null;
+      if (this.hoverWindow && this.hoverWindow.iframe && this.hoverWindow.iframe.contentWindow === source) {
+        return this.hoverWindow;
+      }
+      for (const win of this.pinnedWindows) {
+        if (win.iframe && win.iframe.contentWindow === source) {
+          return win;
+        }
+      }
+      return null;
     }
 
     async initStorage() {
@@ -757,11 +943,16 @@
       const numW = Number(this.config.previewWidth);
       this.config.previewWidth = (!isNaN(numW) && numW >= 280) ? numW : 480;
 
+      this.ensurePreconnect();
+
       if (storageApi.onChanged) {
         storageApi.onChanged.addListener((changes, area) => {
           if (area !== "local") return;
           for (const [key, change] of Object.entries(changes)) {
             this.config[key] = change.newValue;
+          }
+          if (changes.enabledTwitch || changes.enabledKick) {
+            this.ensurePreconnect();
           }
           if (changes.showStatsBadge !== undefined) {
             const show = changes.showStatsBadge.newValue !== false;
@@ -776,7 +967,7 @@
           }
           if (changes.previewQualityMode) {
             const newMode = changes.previewQualityMode.newValue;
-            if (this.hoverWindow) {
+            if (this.hoverWindow && this.hoverWindow.channel) {
               this.hoverWindow.sendQualityMessage(newMode === "auto" ? "auto" : "480p");
             }
           }
@@ -789,7 +980,12 @@
               }
             }
           }
-          if (changes.hoverBorderEnabled || changes.tiledBorderEnabled || changes.tiledBorderMode || changes.tiledBorderCustomColor) {
+          if (
+            changes.hoverBorderEnabled ||
+            changes.tiledBorderEnabled ||
+            changes.tiledBorderMode ||
+            changes.tiledBorderCustomColor
+          ) {
             this.updateHoverBorder();
             if (this.isTiled) {
               this.updateTiledLayout();
@@ -806,107 +1002,98 @@
         }
       });
 
+      let resizeRafId = null;
+      let resizeEndTimer = null;
       window.addEventListener("resize", () => {
-        if (this.isTiled) {
-          this.updateTiledLayout();
-        }
-      });
+        this.cachedTopNavOffset = null;
+        if (!this.isTiled) return;
+        document.body.classList.add("sp-resizing");
+        if (resizeEndTimer) clearTimeout(resizeEndTimer);
+        resizeEndTimer = setTimeout(() => {
+          resizeEndTimer = null;
+          document.body.classList.remove("sp-resizing");
+        }, 120);
+        if (resizeRafId !== null) return;
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = null;
+          if (this.isTiled) {
+            this.updateTiledLayout();
+          }
+        });
+      }, { passive: true });
 
       window.addEventListener("message", (e) => {
+        if (!ALLOWED_PLAYER_ORIGINS.has(e.origin)) return;
         const data = e.data;
         if (!data || typeof data !== "object") return;
-        const wins = [];
-        if (this.hoverWindow) wins.push(this.hoverWindow);
-        for (const w of this.pinnedWindows) wins.push(w);
+
+        const win = this.findWindowBySource(e.source);
+        if (!win) return;
 
         if (data.type === "PREVIEW_FRAME_READY") {
-          for (const win of wins) {
-            if (win.iframe && win.iframe.contentWindow === e.source) {
-              win.sendAudioMessage();
-              break;
-            }
+          win.awaitingNewFrame = false;
+          win.sendAudioMessage();
+          if (win.isPinned) {
+            win.sendQualityMessage("chunked");
+          } else {
+            const qMode = this.config.previewQualityMode || "fast";
+            win.sendQualityMessage(qMode === "auto" ? "auto" : "480p");
           }
+        } else if (win.awaitingNewFrame && data.type !== "PREVIEW_KEY_ACTION") {
+          return;
         } else if (data.type === "PREVIEW_FIRST_FRAME") {
-          for (const win of wins) {
-            if (win.iframe && win.iframe.contentWindow === e.source) {
-              win.lastReportedLoadTime = data.loadTimeSec;
-              const currentLabel = data.label || (win.qualityBadgeEl ? win.qualityBadgeEl.textContent.split(" ")[0] : "Ready");
-              win.updateQualityBadge(currentLabel, data.loadTimeSec);
-              console.log(`[Stream Previews] Hover-to-playback latency for ${win.channel || "stream"}: ${data.loadTimeMs}ms (${data.loadTimeSec}s)`);
-              break;
-            }
-          }
+          const totalMs = win.showStartTime
+            ? Math.round(performance.now() - win.showStartTime)
+            : data.loadTimeMs;
+          const totalSec = (totalMs / 1000).toFixed(2);
+          win.lastReportedLoadTime = totalSec;
+          const currentLabel = data.label || win.currentQualityLabel || "Ready";
+          win.updateQualityBadge(currentLabel, totalSec);
         } else if (data.type === "PREVIEW_RESOLUTION_UPDATE") {
-          for (const win of wins) {
-            if (win.iframe && win.iframe.contentWindow === e.source) {
-              if (data.label) {
-                win.updateQualityBadge(data.label, win.lastReportedLoadTime);
-              }
-              break;
-            }
+          if (data.label) {
+            win.updateQualityBadge(data.label, win.lastReportedLoadTime);
           }
         } else if (data.type === "PREVIEW_QUALITY_CONFIRMED") {
-          for (const win of wins) {
-            if (win.iframe && win.iframe.contentWindow === e.source) {
-              const label = data.quality === "chunked" ? "Source" : (data.quality || "Auto");
-              win.updateQualityBadge(label, win.lastReportedLoadTime);
-              break;
-            }
+          const label = data.quality === "chunked" ? "Source" : (data.quality || "Auto");
+          win.updateQualityBadge(label, win.lastReportedLoadTime);
+        } else if (data.type === "PREVIEW_AUDIO_STATE") {
+          win.isMuted = !!data.muted;
+          if (typeof data.volume === "number") {
+            win.currentVolume = data.volume;
           }
+          win.updateAudioButtonUI();
+        } else if (data.type === "PREVIEW_KEY_ACTION") {
+          this.handleKeyAction(data.key, win);
         }
       });
 
       window.addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
-        if (tag === "input" || tag === "textarea" || (e.target && e.target.isContentEditable)) return;
+        if (tag === "input" || tag === "textarea" || tag === "select" || (e.target && e.target.isContentEditable)) return;
 
-        const hoverActive = this.hoverWindow && this.hoverWindow.container && this.hoverWindow.container.classList.contains("sp-visible");
-        const activeWin = hoverActive ? this.hoverWindow : (this.activeWindow || Array.from(this.pinnedWindows).pop());
+        const handled = this.handleKeyAction(e.key);
+        if (handled) {
+          e.preventDefault();
+        }
+      });
 
-        if (!activeWin && !this.isTiled) return;
+      const hideOnOutsideAction = (e) => {
+        if (e.target && e.target.closest && e.target.closest(".sp-window")) {
+          return;
+        }
+        this.clearEnterTimer();
+        this.pendingPreview = null;
+        if (this.hoverWindow && this.hoverWindow.container && this.hoverWindow.container.classList.contains("sp-visible")) {
+          this.hideHoverPreview(true);
+        }
+      };
 
-        if (e.key === "Escape") {
-          let pickerClosed = false;
-          for (const win of this.pinnedWindows) {
-            if (win.isSlotPickerOpen && win.isSlotPickerOpen()) {
-              win.closeSlotPicker();
-              pickerClosed = true;
-            }
-          }
-          if (pickerClosed) return;
-
-          if (this.isTiled) {
-            this.togglePlayTogether();
-          } else if (activeWin) {
-            activeWin.handleClose();
-          }
-        } else if (e.key === "m" || e.key === "M") {
-          if (activeWin) activeWin.toggleAudio();
-        } else if (e.key === "p" || e.key === "P") {
-          if (activeWin) activeWin.handlePinClick();
-        } else if (e.key === "t" || e.key === "T") {
-          if (this.pinnedWindows.size >= 2 || this.canTileWithPageStream() || this.isTiled) {
-            this.togglePlayTogether();
-          }
-        } else if (e.key === "s" || e.key === "S") {
-          if (this.isTiled && this.pinnedWindows.size >= 2) {
-            const targetWin = (this.activeWindow && this.pinnedWindows.has(this.activeWindow))
-              ? this.activeWindow
-              : Array.from(this.pinnedWindows)[0];
-            if (targetWin) {
-              this.handleSwapWindow(targetWin);
-            }
-          }
-        } else if (["1", "2", "3", "4"].includes(e.key)) {
-          if (this.isTiled && this.pinnedWindows.size >= 4) {
-            const targetWin = (this.activeWindow && this.pinnedWindows.has(this.activeWindow))
-              ? this.activeWindow
-              : Array.from(this.pinnedWindows)[0];
-            if (targetWin) {
-              const slotIdx = parseInt(e.key, 10) - 1;
-              this.moveStreamToSlot(targetWin, slotIdx);
-            }
-          }
+      document.addEventListener("click", hideOnOutsideAction, { capture: true });
+      document.addEventListener("auxclick", hideOnOutsideAction, { capture: true });
+      document.addEventListener("fullscreenchange", () => {
+        if (document.fullscreenElement) {
+          this.hideHoverPreview(true);
         }
       });
 
@@ -914,11 +1101,102 @@
       const checkUrlChange = () => {
         if (window.location.href !== lastNavUrl) {
           lastNavUrl = window.location.href;
-          this.updatePlayTogetherButtons();
+          this.cachedTopNavOffset = null;
+          this.hideHoverPreview(true);
+          if (this.pinnedWindows.size > 0) {
+            this.updatePlayTogetherButtons();
+          }
         }
       };
       window.addEventListener("popstate", checkUrlChange);
       setInterval(checkUrlChange, 1000);
+    }
+
+    handleKeyAction(key, sourceWin = null) {
+      const hoverActive = !!(
+        this.hoverWindow &&
+        this.hoverWindow.container &&
+        this.hoverWindow.container.classList.contains("sp-visible")
+      );
+      const activeWin = sourceWin || (hoverActive ? this.hoverWindow : (this.activeWindow || Array.from(this.pinnedWindows).pop()));
+
+      if (!activeWin && !this.isTiled) return false;
+
+      if (key === "Escape") {
+        let pickerClosed = false;
+        for (const win of this.pinnedWindows) {
+          if (win.isSlotPickerOpen && win.isSlotPickerOpen()) {
+            win.closeSlotPicker();
+            pickerClosed = true;
+          }
+        }
+        if (pickerClosed) return true;
+
+        if (this.isTiled) {
+          this.togglePlayTogether();
+          return true;
+        }
+        if (activeWin) {
+          activeWin.handleClose();
+          return true;
+        }
+        return false;
+      }
+
+      if (key === "m" || key === "M") {
+        if (activeWin) {
+          activeWin.toggleAudio();
+          return true;
+        }
+        return false;
+      }
+
+      if (key === "p" || key === "P") {
+        if (activeWin) {
+          activeWin.handlePinClick();
+          return true;
+        }
+        return false;
+      }
+
+      if (key === "t" || key === "T") {
+        if (this.pinnedWindows.size >= 2 || this.canTileWithPageStream() || this.isTiled) {
+          this.togglePlayTogether();
+          return true;
+        }
+        return false;
+      }
+
+      if (key === "s" || key === "S") {
+        if (this.isTiled && this.pinnedWindows.size >= 2) {
+          const preferred = (sourceWin && this.pinnedWindows.has(sourceWin)) ? sourceWin : this.activeWindow;
+          const targetWin = (preferred && this.pinnedWindows.has(preferred))
+            ? preferred
+            : Array.from(this.pinnedWindows)[0];
+          if (targetWin) {
+            this.handleSwapWindow(targetWin);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      if (key === "1" || key === "2" || key === "3" || key === "4") {
+        if (this.isTiled && this.pinnedWindows.size >= 4) {
+          const preferred = (sourceWin && this.pinnedWindows.has(sourceWin)) ? sourceWin : this.activeWindow;
+          const targetWin = (preferred && this.pinnedWindows.has(preferred))
+            ? preferred
+            : Array.from(this.pinnedWindows)[0];
+          if (targetWin) {
+            const slotIdx = parseInt(key, 10) - 1;
+            this.moveStreamToSlot(targetWin, slotIdx);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      return false;
     }
 
     bringToFront(win) {
@@ -954,6 +1232,7 @@
 
     promoteToPinned(previewWin) {
       this.clearLeaveTimer();
+      this.clearCleanupTimer();
       previewWin.isPinned = true;
       previewWin.container.classList.add("sp-pinned-window");
       previewWin.updatePinButtonUI();
@@ -988,11 +1267,9 @@
 
       if (wasAuto && !this.isTiled) {
         this.resumeHostStream(previewAudio);
-      } else if (wasAuto && previewAudio) {
-        if (this.savedHostVideoState) {
-          this.savedHostVideoState.muted = previewAudio.muted;
-          this.savedHostVideoState.volume = previewAudio.volume;
-        }
+      } else if (wasAuto && previewAudio && this.savedHostVideoState) {
+        this.savedHostVideoState.muted = previewAudio.muted;
+        this.savedHostVideoState.volume = previewAudio.volume;
       }
 
       if (this.isTiled) {
@@ -1024,7 +1301,6 @@
     }
 
     togglePlayTogether() {
-      // If entering Dual+ / Play Together with 1, 2, or 3 pinned streams on an active channel page
       if (!this.isTiled && this.canTileWithPageStream()) {
         const pageStream = this.getPageStreamInfo();
         const existingWins = Array.from(this.pinnedWindows);
@@ -1036,7 +1312,6 @@
         const initVolume = this.savedHostVideoState ? this.savedHostVideoState.volume : (this.config.defaultVolume || 0.8);
         mainWin.show(pageStream.platform, pageStream.channel, 0, 0, initMuted, initVolume);
 
-        // Put main stream in slot 0 (main stage / left), pinned windows in subsequent slots
         const reordered = [mainWin, ...existingWins];
         this.pinnedWindows.clear();
         for (const w of reordered) this.pinnedWindows.add(w);
@@ -1077,12 +1352,11 @@
         return;
       }
 
-      // Entering tiled mode with pinned popups only (e.g. 4 pinned popups or non-channel page)
       if (this.getPageStreamInfo()) {
         this.pauseHostStream();
       }
 
-      this.isTiled = !this.isTiled;
+      this.isTiled = true;
       this.updateTiledLayout();
       this.updatePlayTogetherButtons();
     }
@@ -1122,8 +1396,9 @@
     moveStreamToSlot(win, targetSlot) {
       if (!this.isTiled || this.pinnedWindows.size < 2) return;
       const pinned = Array.from(this.pinnedWindows);
+      const maxTiled = Math.min(4, pinned.length);
       const currentIdx = pinned.indexOf(win);
-      if (currentIdx === -1 || targetSlot < 0 || targetSlot >= pinned.length) return;
+      if (currentIdx === -1 || targetSlot < 0 || targetSlot >= maxTiled) return;
       if (currentIdx === targetSlot) return;
       const otherWin = pinned[targetSlot];
       pinned[currentIdx] = otherWin;
@@ -1135,20 +1410,23 @@
       if (!this.isTiled || this.pinnedWindows.size < 2) return;
       const pinned = Array.from(this.pinnedWindows);
       const idx = pinned.indexOf(win);
-      if (idx === -1) return;
+      if (idx === -1 || idx >= 4) return;
 
-      if (pinned.length === 2) {
-        this.reorderPinnedWindows([pinned[1], pinned[0]]);
-      } else if (pinned.length === 3) {
+      const tiledCount = Math.min(4, pinned.length);
+      if (tiledCount === 2) {
+        const nextOrder = [pinned[1], pinned[0], ...pinned.slice(2)];
+        this.reorderPinnedWindows(nextOrder);
+      } else if (tiledCount === 3) {
         if (idx === 0) {
-          this.reorderPinnedWindows([pinned[0], pinned[2], pinned[1]]);
+          const nextOrder = [pinned[0], pinned[2], pinned[1], ...pinned.slice(3)];
+          this.reorderPinnedWindows(nextOrder);
         } else {
-          const newOrder = [...pinned];
-          newOrder[0] = win;
-          newOrder[idx] = pinned[0];
-          this.reorderPinnedWindows(newOrder);
+          const nextOrder = [...pinned];
+          nextOrder[0] = win;
+          nextOrder[idx] = pinned[0];
+          this.reorderPinnedWindows(nextOrder);
         }
-      } else if (pinned.length >= 4) {
+      } else if (tiledCount >= 4) {
         win.toggleSlotPicker();
       }
     }
@@ -1203,10 +1481,9 @@
         volume = (typeof video.volume === "number" && !isNaN(video.volume)) ? video.volume : 0.8;
       }
 
-      // Check native mute button aria-label as read-only check on Twitch
       const muteBtn = document.querySelector('button[data-a-target="player-mute-unmute-button"]');
       if (muteBtn) {
-        const label = (muteBtn.getAttribute("aria-label") || muteBtn.innerText || "").toLowerCase();
+        const label = (muteBtn.getAttribute("aria-label") || muteBtn.textContent || "").toLowerCase();
         if (label.includes("mute") && !label.includes("unmute")) {
           isMuted = false;
         } else if (label.includes("unmute")) {
@@ -1229,7 +1506,6 @@
       const video = this.getHostVideoElement();
       const audioState = this.getHostAudioState();
       this.savedHostVideoState = {
-        paused: video ? video.paused : false,
         muted: audioState.muted,
         volume: audioState.volume
       };
@@ -1240,8 +1516,12 @@
 
     resumeHostStream(updatedAudioState = null) {
       if (!this.savedHostVideoState && !updatedAudioState) return;
-      const targetMuted = updatedAudioState ? updatedAudioState.muted : (this.savedHostVideoState ? this.savedHostVideoState.muted : false);
-      const targetVolume = updatedAudioState ? updatedAudioState.volume : (this.savedHostVideoState ? this.savedHostVideoState.volume : 0.8);
+      const targetMuted = updatedAudioState
+        ? updatedAudioState.muted
+        : (this.savedHostVideoState ? this.savedHostVideoState.muted : false);
+      const targetVolume = updatedAudioState
+        ? updatedAudioState.volume
+        : (this.savedHostVideoState ? this.savedHostVideoState.volume : 0.8);
 
       const video = this.getHostVideoElement();
       if (video) {
@@ -1282,22 +1562,16 @@
         if (platform === "kick") return "#22c55e";
         if (platform === "twitch") return "#9146ff";
         return DISTINCT_COLORS[index % DISTINCT_COLORS.length];
-      } else if (borderMode === "custom") {
-        return customColor;
-      } else if (borderMode === "green") {
-        return "#22c55e";
-      } else if (borderMode === "cyan") {
-        return "#00e5ff";
-      } else if (borderMode === "orange") {
-        return "#ff7538";
-      } else {
-        return "#9146ff";
       }
+      if (borderMode === "custom") return customColor;
+      if (borderMode === "green") return "#22c55e";
+      if (borderMode === "cyan") return "#00e5ff";
+      if (borderMode === "orange") return "#ff7538";
+      return "#9146ff";
     }
 
     updateHoverBorder() {
-      if (!this.hoverWindow || !this.hoverWindow.container) return;
-      if (this.hoverWindow.isPinned) return;
+      if (!this.hoverWindow || !this.hoverWindow.container || this.hoverWindow.isPinned) return;
 
       const enabled = this.config.hoverBorderEnabled !== false;
       if (enabled) {
@@ -1319,7 +1593,7 @@
       for (let i = 0; i < pinned.length; i++) {
         const win = pinned[i];
         if (!win || !win.container) continue;
-        if (this.isTiled) continue;
+        if (this.isTiled && i < 4) continue;
 
         if (borderEnabled) {
           const color = this.getBorderColor(i, win.platform);
@@ -1356,6 +1630,28 @@
       }
     }
 
+    restoreFloatingWindow(win) {
+      win.container.classList.remove("sp-tiled", "sp-no-gap");
+      win.container.style.height = "";
+      win.container.style.boxShadow = "";
+      win.container.style.border = "";
+      win.container.style.borderRadius = "";
+      if (win.savedFloatingRect) {
+        const savedWidth = parseInt(win.savedFloatingRect.width, 10) || win.width;
+        const savedLeft = parseInt(win.savedFloatingRect.left, 10);
+        const savedTop = parseInt(win.savedFloatingRect.top, 10);
+        win.applySize(savedWidth);
+        const estH = Math.round(win.width * 9 / 16) + 34;
+        const clampedX = isNaN(savedLeft) ? 16 : Math.max(4, Math.min(window.innerWidth - win.width - 4, savedLeft));
+        const clampedY = isNaN(savedTop) ? 60 : Math.max(4, Math.min(window.innerHeight - estH - 4, savedTop));
+        win.container.style.left = `${clampedX}px`;
+        win.container.style.top = `${clampedY}px`;
+        win.savedFloatingRect = null;
+      } else {
+        win.applySize(win.width);
+      }
+    }
+
     updateTiledLayout() {
       const pinned = Array.from(this.pinnedWindows);
 
@@ -1363,18 +1659,7 @@
         this.closeAllSlotPickers();
         this.removeTiledBackdrop();
         for (const win of pinned) {
-          win.container.classList.remove("sp-tiled", "sp-no-gap");
-          win.container.style.height = "";
-          win.container.style.boxShadow = "";
-          win.container.style.border = "";
-          win.container.style.borderRadius = "";
-          if (win.savedFloatingRect) {
-            win.container.style.left = win.savedFloatingRect.left;
-            win.container.style.top = win.savedFloatingRect.top;
-            win.container.style.width = win.savedFloatingRect.width;
-          } else {
-            win.applySize(win.width);
-          }
+          this.restoreFloatingWindow(win);
         }
         this.updatePinnedBorders();
         this.updatePlayTogetherButtons();
@@ -1386,7 +1671,6 @@
       const count = Math.min(4, pinned.length);
       const W = window.innerWidth;
       const H = window.innerHeight;
-
       const borderEnabled = this.config.tiledBorderEnabled !== false;
 
       const halfW = Math.floor(W / 2);
@@ -1400,6 +1684,13 @@
       for (let i = 0; i < pinned.length; i++) {
         const win = pinned[i];
 
+        if (i >= 4) {
+          if (win.container.classList.contains("sp-tiled")) {
+            this.restoreFloatingWindow(win);
+          }
+          continue;
+        }
+
         if (!win.savedFloatingRect) {
           win.savedFloatingRect = {
             left: win.container.style.left,
@@ -1412,10 +1703,7 @@
         win.container.classList.add("sp-tiled");
         win.container.classList.toggle("sp-no-gap", !borderEnabled);
 
-        let borderColor = "";
-        if (borderEnabled) {
-          borderColor = this.getBorderColor(i, win.platform);
-        }
+        const borderColor = borderEnabled ? this.getBorderColor(i, win.platform) : "";
 
         if (borderColor) {
           win.container.style.setProperty("--sp-pinned-border", borderColor);
@@ -1498,7 +1786,33 @@
         win.container.style.height = `${h}px`;
       }
 
+      if (pinned.length > 4) {
+        this.updatePinnedBorders();
+      }
+
       this.updatePlayTogetherButtons();
+    }
+
+    getTopNavOffset() {
+      if (this.cachedTopNavOffset !== null) {
+        return this.cachedTopNavOffset;
+      }
+      let topNavOffset = 52;
+      const winW = window.innerWidth;
+      try {
+        const candidates = document.querySelectorAll(
+          "[data-a-target='top-nav-container'], #top-nav-container, .top-nav, header"
+        );
+        for (let i = 0; i < candidates.length; i++) {
+          const navRect = candidates[i].getBoundingClientRect();
+          if (navRect.height > 20 && navRect.height <= 120 && navRect.width > winW * 0.5 && navRect.top <= 10) {
+            topNavOffset = Math.max(topNavOffset, Math.round(navRect.bottom));
+            break;
+          }
+        }
+      } catch (_) {}
+      this.cachedTopNavOffset = topNavOffset;
+      return topNavOffset;
     }
 
     calculatePosition(targetRect) {
@@ -1507,33 +1821,18 @@
       const previewHeight = Math.round(previewWidth * 9 / 16) + 34;
       const winW = window.innerWidth;
       const winH = window.innerHeight;
-
-      // Determine top navigation offset (Twitch has ~50px top nav, Kick has ~60px)
-      let topNavOffset = 52;
-      try {
-        const topNav = document.querySelector("nav, header, [data-a-target='top-nav-container'], #top-nav-container, .top-nav");
-        if (topNav) {
-          const navRect = topNav.getBoundingClientRect();
-          if (navRect.height > 20 && navRect.top <= 10) {
-            topNavOffset = Math.max(topNavOffset, Math.round(navRect.bottom));
-          }
-        }
-      } catch (_) {}
-
-      const minY = topNavOffset + 6;
+      const minY = this.getTopNavOffset() + 6;
 
       const rightVal = (targetRect && typeof targetRect.right === "number") ? targetRect.right : 0;
       const leftVal = (targetRect && typeof targetRect.left === "number") ? targetRect.left : 0;
       const topVal = (targetRect && typeof targetRect.top === "number") ? targetRect.top : 0;
       const heightVal = (targetRect && typeof targetRect.height === "number") ? targetRect.height : 0;
 
-      // Robust fallback if targetRect is entirely zero
       if (rightVal === 0 && leftVal === 0 && topVal === 0) {
         return { x: 260, y: minY };
       }
 
-      let x, y;
-
+      let x;
       const spaceRight = winW - rightVal;
       const spaceLeft = leftVal;
 
@@ -1545,7 +1844,7 @@
         x = spaceRight > spaceLeft ? rightVal - (previewWidth / 2) : leftVal - (previewWidth / 2);
       }
 
-      y = topVal + (heightVal / 2) - (previewHeight / 2);
+      let y = topVal + (heightVal / 2) - (previewHeight / 2);
 
       x = Math.max(margin, Math.min(x, winW - previewWidth - margin));
       y = Math.max(minY, Math.min(y, winH - previewHeight - margin));
@@ -1553,34 +1852,63 @@
       return { x: Math.round(x), y: Math.round(y) };
     }
 
-    requestPreview(platform, channel, targetRect, streamTitle = "") {
-      if (!this.config[`enabled${platform === "twitch" ? "Twitch" : "Kick"}`]) return;
+    requestPreview(platform, channel, targetRect, streamTitle = "", onShow = null) {
+      if (!this.config[`enabled${platform === "twitch" ? "Twitch" : "Kick"}`]) return false;
 
       for (const win of this.pinnedWindows) {
         if (win.channel === channel && win.platform === platform) {
-          return;
+          return false;
         }
       }
 
       this.clearLeaveTimer();
 
-      if (this.hoverWindow && this.hoverWindow.channel === channel && this.hoverWindow.platform === platform && this.hoverWindow.container.classList.contains("sp-visible")) {
-        return;
+      if (
+        this.hoverWindow &&
+        this.hoverWindow.channel === channel &&
+        this.hoverWindow.platform === platform &&
+        this.hoverWindow.container &&
+        this.hoverWindow.container.classList.contains("sp-visible")
+      ) {
+        if (streamTitle && !this.hoverWindow.streamTitle) {
+          this.hoverWindow.updateStreamTitle(streamTitle);
+        }
+        return false;
       }
 
-      this.pendingPreview = { platform, channel, targetRect, streamTitle };
+      if (
+        this.enterTimer &&
+        this.pendingPreview &&
+        this.pendingPreview.platform === platform &&
+        this.pendingPreview.channel === channel
+      ) {
+        this.pendingPreview.targetRect = targetRect;
+        if (streamTitle) this.pendingPreview.streamTitle = streamTitle;
+        if (onShow) this.pendingPreview.onShow = onShow;
+        return true;
+      }
+
+      this.pendingPreview = { platform, channel, targetRect, streamTitle, onShow };
 
       this.clearEnterTimer();
       this.enterTimer = setTimeout(() => {
-        const title = (this.pendingPreview && this.pendingPreview.channel === channel)
-          ? this.pendingPreview.streamTitle
-          : streamTitle;
-        this.showHoverPreview(platform, channel, targetRect, title);
+        const pending = this.pendingPreview;
+        this.enterTimer = null;
         this.pendingPreview = null;
+        if (!pending) return;
+        this.showHoverPreview(pending.platform, pending.channel, pending.targetRect, pending.streamTitle);
+        if (typeof pending.onShow === "function") {
+          try {
+            pending.onShow();
+          } catch (_) {}
+        }
       }, this.config.hoverDelayMs);
+
+      return true;
     }
 
     showHoverPreview(platform, channel, targetRect, streamTitle = "") {
+      this.clearCleanupTimer();
       const win = this.ensureHoverWindow();
       const { x, y } = this.calculatePosition(targetRect);
       win.show(platform, channel, x, y, undefined, undefined, streamTitle);
@@ -1604,7 +1932,9 @@
     scheduleHide() {
       this.clearEnterTimer();
       this.clearLeaveTimer();
+      this.pendingPreview = null;
       this.leaveTimer = setTimeout(() => {
+        this.leaveTimer = null;
         this.hideHoverPreview();
       }, 250);
     }
@@ -1612,17 +1942,26 @@
     hideHoverPreview(immediate = false) {
       this.clearEnterTimer();
       this.clearLeaveTimer();
+      this.clearCleanupTimer();
+      this.pendingPreview = null;
 
       if (!this.hoverWindow || !this.hoverWindow.container) return;
 
       const win = this.hoverWindow;
+      win.clearAudioSyncTimers();
       win.container.classList.remove("sp-visible");
       win.channel = null;
       win.platform = null;
+      win.showStartTime = 0;
+      win.lastReportedLoadTime = null;
 
       const cleanup = () => {
+        this.cleanupTimer = null;
         if (win && win.iframe && (!win.container || !win.container.classList.contains("sp-visible"))) {
-          win.iframe.src = "about:blank";
+          win.hasUserAdjustedAudio = false;
+          if (win.iframe.getAttribute("src") !== "about:blank") {
+            win.iframe.src = "about:blank";
+          }
           if (win.loader) win.loader.classList.remove("sp-loaded");
         }
       };
@@ -1630,7 +1969,7 @@
       if (immediate) {
         cleanup();
       } else {
-        setTimeout(cleanup, 200);
+        this.cleanupTimer = setTimeout(cleanup, 200);
       }
     }
 
@@ -1645,6 +1984,13 @@
       if (this.leaveTimer) {
         clearTimeout(this.leaveTimer);
         this.leaveTimer = null;
+      }
+    }
+
+    clearCleanupTimer() {
+      if (this.cleanupTimer) {
+        clearTimeout(this.cleanupTimer);
+        this.cleanupTimer = null;
       }
     }
   }

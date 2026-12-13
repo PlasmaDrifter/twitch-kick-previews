@@ -7,13 +7,15 @@ document.addEventListener("DOMContentLoaded", async () => {
       ? (browser.browserAction || browser.action)
       : (typeof chrome !== "undefined" ? (chrome.browserAction || chrome.action) : null);
     if (actionApi && actionApi.setIcon) {
-      actionApi.setIcon({
-        path: {
-          "16": "../icons/icon-16.png",
-          "32": "../icons/icon-32.png",
-          "48": "../icons/icon-48.png"
-        }
-      }).catch(() => {});
+      Promise.resolve(
+        actionApi.setIcon({
+          path: {
+            "16": "../icons/icon-16.png",
+            "32": "../icons/icon-32.png",
+            "48": "../icons/icon-48.png"
+          }
+        })
+      ).catch(() => {});
     }
   } catch (_) {}
   // Populate version badge dynamically from manifest
@@ -128,7 +130,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const tabBtns = document.querySelectorAll(".tab-btn");
   const tabPanes = document.querySelectorAll(".tab-pane");
 
-  function switchTab(targetTab) {
+  function switchTab(targetTab, persist = true) {
     if (!targetTab) return;
     const targetPane = document.getElementById(`tab-${targetTab}`);
     if (!targetPane) return;
@@ -138,17 +140,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     tabPanes.forEach((pane) => {
       pane.classList.toggle("active", pane.id === `tab-${targetTab}`);
     });
-    saveConfig({ lastActiveTab: targetTab });
+    if (persist) {
+      saveConfig({ lastActiveTab: targetTab });
+    }
   }
 
   tabBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      switchTab(btn.dataset.tab);
+      switchTab(btn.dataset.tab, true);
     });
   });
 
   if (config.lastActiveTab) {
-    switchTab(config.lastActiveTab);
+    switchTab(config.lastActiveTab, false);
   }
 
   // Validate previewWidth from storage
@@ -286,21 +290,47 @@ document.addEventListener("DOMContentLoaded", async () => {
   elements.enabledTwitch.checked = config.enabledTwitch;
   elements.enabledKick.checked = config.enabledKick;
 
-  function saveConfig(updated) {
+  let pendingStorageUpdates = {};
+  let saveDebounceTimer = null;
+
+  function flushPendingSaves() {
+    if (saveDebounceTimer) {
+      clearTimeout(saveDebounceTimer);
+      saveDebounceTimer = null;
+    }
+    const keys = Object.keys(pendingStorageUpdates);
+    if (keys.length === 0) return;
+    const batch = pendingStorageUpdates;
+    pendingStorageUpdates = {};
+    if (storageApi && storageApi.local) {
+      try {
+        storageApi.local.set(batch);
+      } catch (_) {}
+    }
+  }
+
+  function saveConfig(updated, debounceMs = 0) {
     if (updated.previewWidth !== undefined) {
       const parsed = parseInt(updated.previewWidth, 10);
       if (isNaN(parsed) || parsed < 280) return;
       updated.previewWidth = parsed;
     }
     config = { ...config, ...updated };
-    if (storageApi && storageApi.local) {
-      try {
-        storageApi.local.set(updated);
-      } catch (_) {}
+    if (debounceMs > 0) {
+      pendingStorageUpdates = { ...pendingStorageUpdates, ...updated };
+      if (!saveDebounceTimer) {
+        saveDebounceTimer = setTimeout(flushPendingSaves, debounceMs);
+      }
+      return;
     }
+    pendingStorageUpdates = { ...pendingStorageUpdates, ...updated };
+    flushPendingSaves();
   }
 
-  function applyCustomColor(hex, baseColor, shadeVal) {
+  window.addEventListener("pagehide", flushPendingSaves);
+  window.addEventListener("blur", flushPendingSaves);
+
+  function applyCustomColor(hex, baseColor, shadeVal, debounceMs = 0) {
     if (!hex) return;
     let cleanHex = hex.trim();
     if (!cleanHex.startsWith("#")) cleanHex = `#${cleanHex}`;
@@ -314,7 +344,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       tiledBorderCustomColor: cleanHex,
       tiledBorderBaseColor: effectiveBase,
       tiledBorderShade: effectiveShade
-    });
+    }, debounceMs);
   }
 
   // Border controls
@@ -368,8 +398,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       const val = parseInt(e.target.value, 10);
       const base = config.tiledBorderBaseColor || config.tiledBorderCustomColor || "#9146ff";
       const shaded = computeShade(base, val);
-      applyCustomColor(shaded, base, val);
+      applyCustomColor(shaded, base, val, 60);
     });
+    elements.customShadeSlider.addEventListener("change", flushPendingSaves);
   }
 
   if (elements.customHexInput) {
@@ -437,8 +468,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   elements.sizeSlider.addEventListener("input", (e) => {
     const w = parseInt(e.target.value, 10);
     updateSizeUI(w);
-    saveConfig({ previewWidth: w });
+    saveConfig({ previewWidth: w }, 60);
   });
+  elements.sizeSlider.addEventListener("change", flushPendingSaves);
 
   // Muted toggle
   elements.defaultMuted.addEventListener("change", (e) => {
@@ -449,15 +481,17 @@ document.addEventListener("DOMContentLoaded", async () => {
   elements.volumeSlider.addEventListener("input", (e) => {
     const vol = parseInt(e.target.value, 10) / 100;
     elements.volumeDisplay.textContent = `${Math.round(vol * 100)}%`;
-    saveConfig({ defaultVolume: vol });
+    saveConfig({ defaultVolume: vol }, 60);
   });
+  elements.volumeSlider.addEventListener("change", flushPendingSaves);
 
   // Delay slider
   elements.delaySlider.addEventListener("input", (e) => {
     const delay = parseInt(e.target.value, 10);
     elements.delayDisplay.textContent = `${delay} ms`;
-    saveConfig({ hoverDelayMs: delay });
+    saveConfig({ hoverDelayMs: delay }, 60);
   });
+  elements.delaySlider.addEventListener("change", flushPendingSaves);
 
   // Platforms
   elements.enabledTwitch.addEventListener("change", (e) => {
