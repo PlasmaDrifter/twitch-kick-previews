@@ -2,7 +2,21 @@
   if (window.StreamPreviewCore) return;
 
   const storageApi = typeof browser !== "undefined" ? browser.storage : chrome.storage;
+  const runtimeApi = (typeof browser !== "undefined" && browser.runtime)
+    ? browser.runtime
+    : (typeof chrome !== "undefined" && chrome.runtime ? chrome.runtime : null);
   const SVG_NS = "http://www.w3.org/2000/svg";
+
+  const EXTENSION_PLAYER_URL = (runtimeApi && typeof runtimeApi.getURL === "function")
+    ? runtimeApi.getURL("player/preview.html")
+    : "";
+  const EXTENSION_ORIGIN = (() => {
+    try {
+      return EXTENSION_PLAYER_URL ? new URL(EXTENSION_PLAYER_URL).origin : "";
+    } catch (_) {
+      return "";
+    }
+  })();
 
   const SIZE_PRESETS = [
     { label: "S", width: 360 },
@@ -27,6 +41,9 @@
     "https://player.twitch.tv",
     "https://player.kick.com"
   ]);
+  if (EXTENSION_ORIGIN) {
+    ALLOWED_PLAYER_ORIGINS.add(EXTENSION_ORIGIN);
+  }
 
   function createEl(tag, className = "", attrs = null, text = "") {
     const node = document.createElement(tag);
@@ -227,6 +244,9 @@
       this.currentQualityLabel = "Auto";
       this.awaitingNewFrame = false;
       this.audioSyncTimers = [];
+      this.loaderFallbackTimer = null;
+      this.usingFallbackEmbed = false;
+      this.fastPlayerReady = false;
 
       this.container = null;
       this.header = null;
@@ -375,18 +395,44 @@
       });
 
       this.iframe.addEventListener("load", () => {
-        if (!this.channel || !this.iframe || this.iframe.getAttribute("src") === "about:blank") {
-          return;
+        if (!this.iframe) return;
+        const src = this.iframe.getAttribute("src") || "";
+        if (!src || src === "about:blank") return;
+        if (!this.usingFallbackEmbed && EXTENSION_PLAYER_URL && src.startsWith(EXTENSION_PLAYER_URL)) {
+          this.fastPlayerReady = true;
         }
-        this.awaitingNewFrame = false;
-        this.loader.classList.add("sp-loaded");
+        if (!this.channel) return;
         this.sendAudioMessage();
-        this.clearAudioSyncTimers();
-        this.audioSyncTimers.push(
-          setTimeout(() => this.sendAudioMessage(), 400),
-          setTimeout(() => this.sendAudioMessage(), 1200)
-        );
+        if (this.usingFallbackEmbed) {
+          this.clearAudioSyncTimers();
+          this.audioSyncTimers.push(
+            setTimeout(() => this.sendAudioMessage(), 400),
+            setTimeout(() => this.sendAudioMessage(), 1200)
+          );
+        }
+        // Keep spinner visible until video frame or offline status arrives, with fallback so error UI stays readable
+        this.clearLoaderFallbackTimer();
+        this.loaderFallbackTimer = setTimeout(() => {
+          this.loaderFallbackTimer = null;
+          if (this.loader) {
+            this.loader.classList.add("sp-loaded");
+          }
+        }, 4000);
       });
+    }
+
+    clearLoaderFallbackTimer() {
+      if (this.loaderFallbackTimer) {
+        clearTimeout(this.loaderFallbackTimer);
+        this.loaderFallbackTimer = null;
+      }
+    }
+
+    markFrameLoaded() {
+      this.clearLoaderFallbackTimer();
+      if (this.loader) {
+        this.loader.classList.add("sp-loaded");
+      }
     }
 
     clearAudioSyncTimers() {
@@ -397,6 +443,7 @@
     }
 
     getPlayerTargetOrigin() {
+      if (!this.usingFallbackEmbed && EXTENSION_ORIGIN) return EXTENSION_ORIGIN;
       if (this.platform === "twitch") return "https://player.twitch.tv";
       if (this.platform === "kick") return "https://player.kick.com";
       return "*";
@@ -654,7 +701,7 @@
           volume: this.currentVolume
         }, targetOrigin);
 
-        if (this.platform === "twitch") {
+        if (this.usingFallbackEmbed && this.platform === "twitch") {
           this.iframe.contentWindow.postMessage({
             eventName: 10, // SetMuted
             params: this.isMuted,
@@ -706,10 +753,14 @@
       }
     }
 
-    buildPlayerUrl(platform, channel) {
+    buildPlayerUrl(platform, channel, forceEmbed = false) {
       const qMode = this.core.config.previewQualityMode || "fast";
       const qTarget = this.isPinned ? "chunked" : (qMode === "auto" ? "auto" : "480p");
       const qualityParams = `qualityMode=${encodeURIComponent(qMode)}&pinned=${this.isPinned}&quality=${encodeURIComponent(qTarget)}`;
+
+      if (!forceEmbed && EXTENSION_PLAYER_URL) {
+        return `${EXTENSION_PLAYER_URL}?platform=${encodeURIComponent(platform)}&channel=${encodeURIComponent(channel)}&muted=${this.isMuted}&volume=${this.currentVolume}&${qualityParams}`;
+      }
 
       if (platform === "twitch") {
         const host = window.location.hostname || "twitch.tv";
@@ -721,6 +772,17 @@
         return `https://player.kick.com/${encodeURIComponent(channel)}?autoplay=true&muted=${this.isMuted}&volume=${this.currentVolume}&${qualityParams}`;
       }
       return "about:blank";
+    }
+
+    fallbackToEmbed() {
+      if (this.usingFallbackEmbed || !this.channel || !this.platform || !this.iframe) return;
+      this.usingFallbackEmbed = true;
+      this.fastPlayerReady = false;
+      this.awaitingNewFrame = true;
+      this.clearAudioSyncTimers();
+      this.clearLoaderFallbackTimer();
+      if (this.loader) this.loader.classList.remove("sp-loaded");
+      this.iframe.src = this.buildPlayerUrl(this.platform, this.channel, true);
     }
 
     sendQualityMessage(quality) {
@@ -774,6 +836,7 @@
 
     show(platform, channel, x, y, initialMuted = undefined, initialVolume = undefined, streamTitle = "") {
       this.clearAudioSyncTimers();
+      this.clearLoaderFallbackTimer();
       this.channel = channel;
       this.platform = platform;
       this.streamTitle = streamTitle || "";
@@ -818,7 +881,37 @@
 
       this.loader.classList.remove("sp-loaded");
       this.awaitingNewFrame = true;
-      this.iframe.src = this.buildPlayerUrl(platform, channel);
+      const qModeForLoad = this.core.config.previewQualityMode || "fast";
+      const qTargetForLoad = this.isPinned ? "chunked" : (qModeForLoad === "auto" ? "auto" : "480p");
+      const currentSrc = this.iframe.getAttribute("src") || "";
+
+      if (
+        !this.usingFallbackEmbed &&
+        this.fastPlayerReady &&
+        EXTENSION_PLAYER_URL &&
+        currentSrc.startsWith(EXTENSION_PLAYER_URL) &&
+        this.iframe.contentWindow
+      ) {
+        try {
+          this.iframe.contentWindow.postMessage({
+            type: "PREVIEW_LOAD_STREAM",
+            platform,
+            channel,
+            muted: this.isMuted,
+            volume: this.currentVolume,
+            qualityMode: qModeForLoad,
+            pinned: this.isPinned,
+            quality: qTargetForLoad
+          }, EXTENSION_ORIGIN);
+        } catch (_) {
+          this.fastPlayerReady = false;
+          this.iframe.src = this.buildPlayerUrl(platform, channel, false);
+        }
+      } else {
+        this.usingFallbackEmbed = false;
+        this.fastPlayerReady = false;
+        this.iframe.src = this.buildPlayerUrl(platform, channel, false);
+      }
 
       this.container.classList.add("sp-visible");
       this.core.bringToFront(this);
@@ -837,8 +930,11 @@
 
     destroy() {
       this.clearAudioSyncTimers();
+      this.clearLoaderFallbackTimer();
       this.channel = null;
       this.platform = null;
+      this.usingFallbackEmbed = false;
+      this.fastPlayerReady = false;
       if (this.iframe) {
         this.iframe.src = "about:blank";
       }
@@ -897,26 +993,32 @@
     ensurePreconnect() {
       if (this.preconnectInjected || !document.head) return;
       const host = window.location.hostname;
-      let origin = null;
+      const origins = [];
       if ((host === "twitch.tv" || host.endsWith(".twitch.tv")) && this.config.enabledTwitch) {
-        origin = "https://player.twitch.tv";
+        origins.push("https://player.twitch.tv", "https://assets.twitch.tv");
       } else if ((host === "kick.com" || host.endsWith(".kick.com")) && this.config.enabledKick) {
-        origin = "https://player.kick.com";
+        origins.push("https://player.kick.com");
       }
-      if (!origin) return;
+      if (origins.length === 0) return;
 
       this.preconnectInjected = true;
-      try {
-        const dnsPrefetch = document.createElement("link");
-        dnsPrefetch.rel = "dns-prefetch";
-        dnsPrefetch.href = origin;
-        document.head.appendChild(dnsPrefetch);
-
-        const preconnect = document.createElement("link");
-        preconnect.rel = "preconnect";
-        preconnect.href = origin;
-        document.head.appendChild(preconnect);
-      } catch (_) {}
+      for (let i = 0; i < origins.length; i++) {
+        const origin = origins[i];
+        try {
+          if (!document.querySelector(`link[rel="dns-prefetch"][href^="${origin}"]`)) {
+            const dnsPrefetch = document.createElement("link");
+            dnsPrefetch.rel = "dns-prefetch";
+            dnsPrefetch.href = origin;
+            document.head.appendChild(dnsPrefetch);
+          }
+          if (!document.querySelector(`link[rel="preconnect"][href^="${origin}"]`)) {
+            const preconnect = document.createElement("link");
+            preconnect.rel = "preconnect";
+            preconnect.href = origin;
+            document.head.appendChild(preconnect);
+          }
+        } catch (_) {}
+      }
     }
 
     findWindowBySource(source) {
@@ -1030,18 +1132,37 @@
         const win = this.findWindowBySource(e.source);
         if (!win) return;
 
-        if (data.type === "PREVIEW_FRAME_READY") {
+        if (data.type !== "PREVIEW_KEY_ACTION") {
+          if (!win.channel) {
+            return;
+          }
+          if (data.channel && data.channel.toLowerCase() !== win.channel.toLowerCase()) {
+            return;
+          }
+          if (data.platform && win.platform && data.platform !== win.platform) {
+            return;
+          }
+        }
+
+        if (data.type === "PREVIEW_FALLBACK_EMBED") {
+          win.fallbackToEmbed();
+        } else if (data.type === "PREVIEW_STATUS_READY") {
+          win.markFrameLoaded();
+        } else if (data.type === "PREVIEW_FRAME_READY") {
           win.awaitingNewFrame = false;
           win.sendAudioMessage();
-          if (win.isPinned) {
-            win.sendQualityMessage("chunked");
-          } else {
-            const qMode = this.config.previewQualityMode || "fast";
-            win.sendQualityMessage(qMode === "auto" ? "auto" : "480p");
+          if (win.platform === "twitch" && win.usingFallbackEmbed) {
+            if (win.isPinned) {
+              win.sendQualityMessage("chunked");
+            } else {
+              const qMode = this.config.previewQualityMode || "fast";
+              win.sendQualityMessage(qMode === "auto" ? "auto" : "480p");
+            }
           }
         } else if (win.awaitingNewFrame && data.type !== "PREVIEW_KEY_ACTION") {
           return;
         } else if (data.type === "PREVIEW_FIRST_FRAME") {
+          win.markFrameLoaded();
           const totalMs = win.showStartTime
             ? Math.round(performance.now() - win.showStartTime)
             : data.loadTimeMs;
@@ -1050,6 +1171,9 @@
           const currentLabel = data.label || win.currentQualityLabel || "Ready";
           win.updateQualityBadge(currentLabel, totalSec);
         } else if (data.type === "PREVIEW_RESOLUTION_UPDATE") {
+          if (data.videoHeight > 0) {
+            win.markFrameLoaded();
+          }
           if (data.label) {
             win.updateQualityBadge(data.label, win.lastReportedLoadTime);
           }
@@ -1949,6 +2073,7 @@
 
       const win = this.hoverWindow;
       win.clearAudioSyncTimers();
+      win.clearLoaderFallbackTimer();
       win.container.classList.remove("sp-visible");
       win.channel = null;
       win.platform = null;
@@ -1959,7 +2084,17 @@
         this.cleanupTimer = null;
         if (win && win.iframe && (!win.container || !win.container.classList.contains("sp-visible"))) {
           win.hasUserAdjustedAudio = false;
-          if (win.iframe.getAttribute("src") !== "about:blank") {
+          const curSrc = win.iframe.getAttribute("src") || "";
+          if (!win.usingFallbackEmbed && win.fastPlayerReady && EXTENSION_PLAYER_URL && curSrc.startsWith(EXTENSION_PLAYER_URL) && win.iframe.contentWindow) {
+            try {
+              win.iframe.contentWindow.postMessage({ type: "PREVIEW_STOP" }, EXTENSION_ORIGIN);
+            } catch (_) {
+              win.fastPlayerReady = false;
+              win.iframe.src = "about:blank";
+            }
+          } else if (curSrc !== "about:blank") {
+            win.usingFallbackEmbed = false;
+            win.fastPlayerReady = false;
             win.iframe.src = "about:blank";
           }
           if (win.loader) win.loader.classList.remove("sp-loaded");

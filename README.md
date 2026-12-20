@@ -3,7 +3,7 @@
 **Fast, lightweight live video hover previews, individual volume sliders, multi-stream pinned overlays, and Play Together grid tiling for Firefox.**
 
 [![Firefox Add-on](https://img.shields.io/badge/Firefox-WebExtension%20MV2-FF7139?logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/stream-previews-twitch-kick/)
-[![Version](https://img.shields.io/badge/version-v0.7.3-38BDF8)](https://github.com/PlasmaDrifter/twitch-kick-previews/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.7.4-38BDF8)](https://github.com/PlasmaDrifter/twitch-kick-previews/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Twitch](https://img.shields.io/badge/Twitch-Supported-9146FF?logo=twitch&logoColor=white)](https://twitch.tv)
 [![Kick](https://img.shields.io/badge/Kick-Supported-22C55E)](https://kick.com)
@@ -105,7 +105,8 @@ twitch-kick-previews/
 │   │   ├── twitch.js        # Twitch event delegation and card selectors
 │   │   └── twitch-adblock.js # Twitch preview ad-free HLS stream handler
 │   ├── icons/               # 16px to 128px icon assets
-│   ├── manifest.json        # Firefox MV3 manifest
+│   ├── manifest.json        # Firefox MV2 manifest
+│   ├── player/              # Fast direct HLS preview player (hls.light.min.js)
 │   └── popup/               # Toolbar settings popup (HTML, CSS, JS)
 ├── .gitignore
 └── README.md
@@ -162,7 +163,7 @@ The script extracts the version number dynamically from `manifest.json`, cleans 
 
 - **No Remote Scripts**: All JavaScript executes locally from within the extension package.
 - **No Analytics / Telemetry**: No third-party network requests, beacons, or tracking pixels.
-- **Minimal Permissions**: Uses only `storage` for saving user preferences locally and host permissions restricted strictly to Twitch and Kick player domains.
+- **Minimal Permissions**: Uses only `storage` for saving user preferences locally and host permissions restricted strictly to Twitch and Kick domains and their HLS stream CDNs (`*.ttvnw.net`, `*.live-video.net`).
 - **AMO Compliant**: Fully declared `data_collection_permissions: { required: ["none"] }` in Gecko settings.
 
 ---

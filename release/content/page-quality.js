@@ -174,7 +174,7 @@
   let earlyCheckInterval = null;
   function stopEarlyChecks() {
     if (earlyCheckInterval) {
-      clearInterval(earlyCheckInterval);
+      clearTimeout(earlyCheckInterval);
       earlyCheckInterval = null;
     }
   }
@@ -186,9 +186,7 @@
       const force = !!e.data.force;
       if (q) {
         pendingQuality = q;
-        if (q === "auto") {
-          stopEarlyChecks();
-        }
+        stopEarlyChecks();
         if (!applyStreamQuality(q, force)) {
           scheduleQualityRetry(q, force);
         }
@@ -201,25 +199,22 @@
       applyStreamQuality(pendingQuality);
     if (!alreadyReady) {
       let earlyCheckCount = 0;
-      earlyCheckInterval = setInterval(() => {
+      const runEarlyCheck = () => {
+        earlyCheckInterval = null;
         earlyCheckCount++;
         const currentTarget = pendingQuality;
-        if (currentTarget && currentTarget !== "auto") {
-          // Avoid fiber scanning until React root or video element is mounted
-          if (document.querySelector("video") || document.getElementById("root")) {
-            if (applyStreamQuality(currentTarget)) {
-              stopEarlyChecks();
-              return;
-            }
+        if (!currentTarget || currentTarget === "auto") return;
+        // Avoid fiber scanning until React root or video element is mounted
+        if (document.querySelector("video") || document.getElementById("root")) {
+          if (applyStreamQuality(currentTarget)) {
+            return;
           }
-        } else {
-          stopEarlyChecks();
-          return;
         }
-        if (earlyCheckCount >= 50) {
-          stopEarlyChecks();
+        if (earlyCheckCount < 45) {
+          earlyCheckInterval = setTimeout(runEarlyCheck, earlyCheckCount <= 20 ? 50 : 150);
         }
-      }, 100);
+      };
+      earlyCheckInterval = setTimeout(runEarlyCheck, 50);
     }
   }
 

@@ -3,7 +3,7 @@
 A lightweight, bloat-free Firefox WebExtension for live video hover previews on Twitch and Kick.
 
 [![Firefox Add-on](https://img.shields.io/badge/Firefox-WebExtension%20MV2-FF7139?logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/stream-previews-twitch-kick/)
-[![Version](https://img.shields.io/badge/version-v0.7.3-38BDF8)](https://github.com/PlasmaDrifter/twitch-kick-previews/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.7.4-38BDF8)](https://github.com/PlasmaDrifter/twitch-kick-previews/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Twitch](https://img.shields.io/badge/Twitch-Supported-9146FF?logo=twitch&logoColor=white)](https://twitch.tv)
 [![Kick](https://img.shields.io/badge/Kick-Supported-22C55E)](https://kick.com)
@@ -22,7 +22,7 @@ A lightweight, bloat-free Firefox WebExtension for live video hover previews on 
 - **Draggable Anywhere**: Click and drag the preview header to move the floating window anywhere on your screen.
 - **Clean Header**: Streamlined borderless controls, turned pin indicator, and subtle colored platform dots.
 - **Adjustable Dimensions**: Choose from presets (Small 360p, Medium 480p, Large 640p, XL 800p) or use the fine-tuning slider.
-- **Pure & Lightweight**: Under 100KB total package size, zero tracking, zero subscriptions, zero unnecessary scripts.
+- **Pure & Lightweight**: Fast, minimal extension package with zero tracking, zero subscriptions, and zero unnecessary analytics scripts.
 
 ## Installation in Firefox
 

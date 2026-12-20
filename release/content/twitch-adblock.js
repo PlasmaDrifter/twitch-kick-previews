@@ -35,67 +35,111 @@
       ? crypto.randomUUID()
       : Math.random().toString(36).slice(2) + Date.now().toString(36);
 
+  const currentScript = document.currentScript;
+  const initialPreferLowRes = Boolean(
+    currentScript && currentScript.dataset && currentScript.dataset.preferLowRes === 'true'
+  );
+
   const CONFIG = {
     TAB_ID,
     STRICT_MODE: false,
     FORCE_H264_COMPAT: false,
     DEBUG_MODE: false,
+    PREFER_LOW_RES: initialPreferLowRes,
     LAST_WINNING_PROFILE: '',
     BACKUP_PROFILES: [
-      { tag: 'web-popout', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'popout', allowSource: true, useBgFetch: true },
-      { tag: 'web-pbp-anon', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'picture-by-picture', allowSource: true, useBgFetch: true },
       { tag: 'web-frontpage', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'frontpage', allowSource: true, useBgFetch: true },
-      { tag: 'web-thunderdome', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'thunderdome', allowSource: true, useBgFetch: true },
       { tag: 'web-mobile', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'mobile_web', allowSource: true, useBgFetch: true },
       { tag: 'web-channel-home', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'channel_home_live', allowSource: true, useBgFetch: true },
-      { tag: 'web-embed-anon', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'embed', allowSource: true, useBgFetch: true },
-      { tag: 'web-pbp-auth', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'picture-by-picture', allowSource: true, useBgFetch: false, omitCredentials: false },
-      { tag: 'web-autoplay', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'autoplay', allowSource: false, useBgFetch: true },
-      { tag: 'tv-client', clientId: 'ue6666qo983tsx6so1t0vnawi233wa', platform: 'web', playerType: 'embed', allowSource: false, useBgFetch: true },
+      { tag: 'ps4', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'ps4', playerType: 'site', allowSource: true, useBgFetch: true },
       { tag: 'android-mobile-feed', clientId: 'kd1unb4b3q4t58fwlpcbzcbnm76a8fp', platform: 'android', playerType: 'mobile_feed', allowSource: true, useBgFetch: true },
-      { tag: 'ps4', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'ps4', playerType: 'site', allowSource: true, useBgFetch: true }
+      { tag: 'web-thunderdome', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'thunderdome', allowSource: true, useBgFetch: true },
+      { tag: 'web-popout', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'popout', allowSource: true, useBgFetch: true },
+      { tag: 'web-pbp-anon', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'picture-by-picture', allowSource: true, useBgFetch: true },
+      { tag: 'web-autoplay', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'autoplay', allowSource: false, useBgFetch: true },
+      { tag: 'web-pbp-auth', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'picture-by-picture', allowSource: true, useBgFetch: false, omitCredentials: false },
+      { tag: 'web-embed-anon', clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko', platform: 'web', playerType: 'embed', allowSource: true, useBgFetch: true },
+      { tag: 'tv-client', clientId: 'ue6666qo983tsx6so1t0vnawi233wa', platform: 'web', playerType: 'embed', allowSource: false, useBgFetch: true }
     ],
     TWITCH_CLIENT_ID: 'kimne78kx3ncx6brgo4mv6wki5h1ko',
     INITIAL_CHANNEL: getChannelFromLocation()
   };
 
+  let mainBridge = null;
   if (typeof BroadcastChannel === 'function') {
     try {
-      const bgBridge = new BroadcastChannel(`sp-adblock-bg-${TAB_ID}`);
-      bgBridge.onmessage = (event) => {
+      mainBridge = new BroadcastChannel(`sp-adblock-bg-${TAB_ID}`);
+      mainBridge.onmessage = (event) => {
         const req = event && event.data;
-        if (!req || req.type !== 'bg-req' || !req.id || !req.url) return;
-        window.postMessage({
-          type: 'SP_ADBLOCK_BG_REQ',
-          id: req.id,
-          url: req.url,
-          method: req.method || 'GET',
-          headers: req.headers || {},
-          body: req.body || null,
-          timeout: req.timeout || 3200
-        }, '*');
+        if (!req || typeof req !== 'object') return;
+        if (req.type === 'bg-req' && req.id && req.url) {
+          window.postMessage({
+            type: 'SP_ADBLOCK_BG_REQ',
+            scope: TAB_ID,
+            id: req.id,
+            url: req.url,
+            method: req.method || 'GET',
+            headers: req.headers || {},
+            body: req.body || null,
+            timeout: req.timeout || 2600
+          }, '*');
+        } else if (req.type === 'bg-abort' && req.id) {
+          window.postMessage({
+            type: 'SP_ADBLOCK_BG_ABORT',
+            id: req.id
+          }, '*');
+        } else if (req.type === 'bg-winning-profile' && req.profile) {
+          CONFIG.LAST_WINNING_PROFILE = req.profile;
+          window.postMessage({
+            type: 'SP_ADBLOCK_WINNING_PROFILE',
+            profile: req.profile
+          }, '*');
+        }
       };
-      window.addEventListener('message', (event) => {
-        if (event.source !== window) return;
-        const data = event.data;
-        if (!data || data.type !== 'SP_ADBLOCK_BG_RES' || !data.id) return;
+    } catch {
+      mainBridge = null;
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'SP_ADBLOCK_BG_RES' && data.id && mainBridge) {
+      try {
+        mainBridge.postMessage({
+          type: 'bg-res',
+          id: data.id,
+          ok: Boolean(data.ok),
+          status: data.status || 0,
+          text: data.text || '',
+          error: data.error
+        });
+      } catch {
+        // ignore
+      }
+    } else if (data.type === 'SP_ADBLOCK_PREFERRED_PROFILE' && data.profile) {
+      CONFIG.LAST_WINNING_PROFILE = data.profile;
+      if (mainBridge) {
         try {
-          bgBridge.postMessage({
-            type: 'bg-res',
-            id: data.id,
-            ok: Boolean(data.ok),
-            status: data.status || 0,
-            text: data.text || '',
-            error: data.error
-          });
+          mainBridge.postMessage({ type: 'bg-preferred-profile', profile: data.profile });
         } catch {
           // ignore
         }
-      });
-    } catch {
-      // ignore
+      }
+    } else if (data.type === 'SP_ADBLOCK_CONFIG' && typeof data.preferLowRes === 'boolean') {
+      CONFIG.PREFER_LOW_RES = data.preferLowRes;
+      if (mainBridge) {
+        try {
+          mainBridge.postMessage({ type: 'bg-config', preferLowRes: data.preferLowRes });
+        } catch {
+          // ignore
+        }
+      }
     }
-  }
+  });
+
+  window.postMessage({ type: 'SP_ADBLOCK_READY', scope: TAB_ID }, '*');
 
   function injectAdPopupHiderStyles() {
     if (document.getElementById('sp-tw-adblock-styles')) return;
@@ -359,24 +403,33 @@
       try {
         bgBridgeChannel = new BroadcastChannel(`sp-adblock-bg-${tabId}`);
         bgBridgeChannel.onmessage = (event) => {
-          const res = event && event.data;
-          if (!res || res.type !== 'bg-res' || !res.id) return;
-          const pending = pendingBgRequests.get(res.id);
+          const msg = event && event.data;
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.type === 'bg-preferred-profile' && msg.profile) {
+            preferredProfileKey = msg.profile;
+            return;
+          }
+          if (msg.type === 'bg-config' && typeof msg.preferLowRes === 'boolean') {
+            cfg.PREFER_LOW_RES = msg.preferLowRes;
+            return;
+          }
+          if (msg.type !== 'bg-res' || !msg.id) return;
+          const pending = pendingBgRequests.get(msg.id);
           if (!pending) return;
-          pendingBgRequests.delete(res.id);
+          pendingBgRequests.delete(msg.id);
           clearTimeout(pending.timer);
           if (pending.signal && pending.onAbort) {
             pending.signal.removeEventListener('abort', pending.onAbort);
           }
-          if (res.error && !res.status) {
-            pending.reject(new Error(res.error));
+          if (msg.error && !msg.status) {
+            pending.reject(new Error(msg.error));
             return;
           }
           pending.resolve({
-            ok: Boolean(res.ok),
-            status: res.status || 0,
-            text: async () => res.text || '',
-            json: async () => JSON.parse(res.text || '{}')
+            ok: Boolean(msg.ok),
+            status: msg.status || 0,
+            text: async () => msg.text || '',
+            json: async () => JSON.parse(msg.text || '{}')
           });
         };
       } catch {
@@ -407,7 +460,7 @@
 
         bgReqSeq += 1;
         const id = `${scopeLabel}-${Date.now()}-${bgReqSeq}`;
-        const timeoutMs = options.timeout || 3200;
+        const timeoutMs = options.timeout || 2600;
 
         const cleanup = () => {
           pendingBgRequests.delete(id);
@@ -417,8 +470,17 @@
           }
         };
 
+        const sendBgAbort = () => {
+          try {
+            bgBridgeChannel.postMessage({ type: 'bg-abort', id });
+          } catch {
+            // ignore
+          }
+        };
+
         const onAbort = () => {
           cleanup();
+          sendBgAbort();
           const err = new Error('Aborted');
           err.name = 'AbortError';
           reject(err);
@@ -426,6 +488,7 @@
 
         const timer = setTimeout(() => {
           cleanup();
+          sendBgAbort();
           const err = new Error('Timeout');
           err.name = 'AbortError';
           reject(err);
@@ -463,7 +526,7 @@
 
     function profileFetch(url, options, useBgFetch = true, omitCredentials = true) {
       if (useBgFetch !== false) {
-        return bgFetch(url, Object.assign({ timeout: 3200 }, options));
+        return bgFetch(url, Object.assign({ timeout: 2600 }, options));
       }
       const fetchInit = {
         method: options.method || 'GET',
@@ -610,6 +673,29 @@
 
       const hdOrSdVariants = variants.filter((v) => v.height === 0 || v.height >= 360);
       const pool = hdOrSdVariants.length > 0 ? hdOrSdVariants : variants;
+
+      if (cfg.PREFER_LOW_RES && !is2kStream) {
+        const lowResPool = pool
+          .filter((v) => v.height > 0 && v.height <= 480)
+          .sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
+        const higherPool = pool
+          .filter((v) => v.height > 480)
+          .sort((a, b) => a.height - b.height || a.bandwidth - b.bandwidth);
+        const candidates = [];
+        if (lowResPool.length > 0) {
+          candidates.push(lowResPool[0]);
+        }
+        if (higherPool.length > 0 && !candidates.some((c) => c.url === higherPool[0].url)) {
+          candidates.push(higherPool[0]);
+        } else if (lowResPool.length > 1) {
+          candidates.push(lowResPool[1]);
+        }
+        if (candidates.length === 0) {
+          candidates.push(pool[pool.length - 1]);
+        }
+        return candidates.slice(0, 2);
+      }
+
       pool.sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
 
       const candidates = [pool[0]];
@@ -1116,47 +1202,57 @@
         throw new Error('No compatible variant');
       }
 
-      const settled = await Promise.allSettled(
-        candidates.map(async (variant) => {
-          const mediaRes = await profileFetch(variant.url, { signal }, useBgFetch, omitCredentials);
-          if (!mediaRes.ok) throw new Error(`Media HTTP ${mediaRes.status}`);
-
-          const mediaText = await mediaRes.text();
-          if (!mediaText.includes('#EXTM3U')) throw new Error('Invalid media playlist');
-          if (hasAdMarkers(mediaText)) {
-            collectCleanSegmentsFromPlaylist(mediaText);
-            if (omitCredentials || playerType === 'picture-by-picture' || playerType === 'autoplay') {
-              rememberWarmBackupSession(channel, {
-                profileLabel: label,
-                playerType,
-                mediaUrl: variant.url,
-                resolution: variant.label,
-                omitCredentials
-              });
-            }
-            throw new Error(`${variant.label} contains ads`);
-          }
-
-          return {
-            mediaUrl: variant.url,
-            resolution: variant.label,
-            height: variant.height || 0,
-            bandwidth: variant.bandwidth || 0,
-            text: mediaText
-          };
-        })
-      );
-
-      const fulfilled = settled
-        .filter((r) => r.status === 'fulfilled')
-        .map((r) => r.value)
-        .sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
-
-      if (fulfilled.length === 0) {
-        throw new Error('No ad-free variant');
+      const variantController = new AbortController();
+      const onOuterAbort = () => variantController.abort();
+      if (signal) {
+        if (signal.aborted) {
+          variantController.abort();
+        } else {
+          signal.addEventListener('abort', onOuterAbort, { once: true });
+        }
       }
 
-      const winnerVariant = fulfilled[0];
+      let winnerVariant;
+      try {
+        winnerVariant = await Promise.any(
+          candidates.map(async (variant) => {
+            const mediaRes = await profileFetch(variant.url, { signal: variantController.signal }, useBgFetch, omitCredentials);
+            if (!mediaRes.ok) throw new Error(`Media HTTP ${mediaRes.status}`);
+
+            const mediaText = await mediaRes.text();
+            if (!mediaText.includes('#EXTM3U')) throw new Error('Invalid media playlist');
+            if (hasAdMarkers(mediaText)) {
+              collectCleanSegmentsFromPlaylist(mediaText);
+              if (omitCredentials || playerType === 'picture-by-picture' || playerType === 'autoplay') {
+                rememberWarmBackupSession(channel, {
+                  profileLabel: label,
+                  playerType,
+                  mediaUrl: variant.url,
+                  resolution: variant.label,
+                  omitCredentials
+                });
+              }
+              throw new Error(`${variant.label} contains ads`);
+            }
+
+            return {
+              mediaUrl: variant.url,
+              resolution: variant.label,
+              height: variant.height || 0,
+              bandwidth: variant.bandwidth || 0,
+              text: mediaText
+            };
+          })
+        );
+        variantController.abort();
+      } catch {
+        throw new Error('No ad-free variant');
+      } finally {
+        if (signal) {
+          signal.removeEventListener('abort', onOuterAbort);
+        }
+      }
+
       return {
         profileLabel: label,
         playerType,
@@ -1253,7 +1349,7 @@
       }
 
       const playback2k = is2kPlaybackActive();
-      const waterfallBudgetMs = playback2k ? 1400 : 3200;
+      const waterfallBudgetMs = playback2k ? 1300 : 1800;
 
       const allProfiles = Array.isArray(cfg.BACKUP_PROFILES) ? cfg.BACKUP_PROFILES.slice() : [];
       const getProfileKey = (p) =>
@@ -1298,20 +1394,26 @@
               : activeProfiles;
 
             if (preferredProfile) {
-              const pPref = await runWaterfallPhase([preferredProfile], 850);
+              const pPref = await runWaterfallPhase([preferredProfile], 950);
               winner = pPref.winner;
             }
 
             if (!winner && remainingProfiles.length > 0 && !masterController.signal.aborted) {
-              const p = await runWaterfallPhase(remainingProfiles, waterfallBudgetMs);
-              winner = p.winner;
+              const firstBatch = remainingProfiles.slice(0, 4);
+              const secondBatch = remainingProfiles.slice(4);
+              const p1 = await runWaterfallPhase(firstBatch, waterfallBudgetMs);
+              winner = p1.winner;
+              if (!winner && secondBatch.length > 0 && !masterController.signal.aborted) {
+                const p2 = await runWaterfallPhase(secondBatch, waterfallBudgetMs);
+                winner = p2.winner;
+              }
             }
           }
 
           if (!winner && playback2k && channel === currentChannel && !masterController.signal.aborted) {
             isSkip2kWaterfallActive(channel);
             skip2kWaterfallForChannel = true;
-            const pFallback = await runWaterfallPhase(activeProfiles, 2200);
+            const pFallback = await runWaterfallPhase(activeProfiles.slice(0, 4), 1800);
             winner = pFallback.winner;
           }
 
@@ -1324,6 +1426,16 @@
             lastActiveBackupProfile = winner.profileLabel || '';
             if (winner.profileLabel) {
               preferredProfileKey = winner.profileLabel;
+              if (bgBridgeChannel) {
+                try {
+                  bgBridgeChannel.postMessage({
+                    type: 'bg-winning-profile',
+                    profile: winner.profileLabel
+                  });
+                } catch {
+                  // ignore
+                }
+              }
             }
             backupSession = {
               channel,
@@ -1400,6 +1512,16 @@
         }
         cleanPlaylistStreak = 0;
         backupCooldownUntil = 0;
+        if (!discontinuityAnchorUrl && discontinuitySeqOffset === 0 && mediaSeqOffset === 0) {
+          const seqMatch = originalText.match(/^#EXT-X-MEDIA-SEQUENCE:(\d+)/m);
+          if (seqMatch) {
+            const rawSeq = Number.parseInt(seqMatch[1], 10);
+            if (Number.isFinite(rawSeq) && rawSeq > lastEmittedMediaSeq) {
+              lastEmittedMediaSeq = rawSeq;
+            }
+          }
+          return createPlaylistResponse(originalText, originalResponse.status, originalResponse.statusText);
+        }
         return createPlaylistResponse(
           applyHlsContinuity(originalText, false),
           originalResponse.status,
@@ -1469,7 +1591,7 @@
       );
     }
 
-    async function handleUsherMasterPlaylist(input, init, channel, url) {
+    async function handleUsherMasterPlaylist(input, init, _channel, url) {
       try {
         const parsed = new URL(url);
         const origCodecs = parsed.searchParams.get('supported_codecs');
@@ -1484,9 +1606,7 @@
       if (!res.ok) return res;
       const masterText = await res.text();
       recordMasterPlaylistCodecs(masterText);
-      if (channel) {
-        tryFetchBackupPlaylist(channel).catch(() => {});
-      }
+      // Do not launch eager backup profile requests here; fetch on-demand only when ad markers appear
       return createPlaylistResponse(masterText, res.status, res.statusText);
     }
 
@@ -1551,13 +1671,44 @@
   installFetchHook(CONFIG, 'Main', window);
 
   const OriginalURL = window.URL;
+  const originalCreateObjectURL = OriginalURL.createObjectURL.bind(OriginalURL);
   const originalRevokeObjectURL = OriginalURL.revokeObjectURL.bind(OriginalURL);
   const protectedWorkerBlobUrls = new Set();
+  const untypedWorkerBlobs = new Map();
+  const MAX_TRACKED_BLOBS = 32;
+  const MAX_WORKER_BLOB_BYTES = 512 * 1024;
+
+  function forgetTrackedBlob(url) {
+    const entry = untypedWorkerBlobs.get(url);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    untypedWorkerBlobs.delete(url);
+  }
+
+  OriginalURL.createObjectURL = function patchedCreateObjectURL(obj) {
+    const url = originalCreateObjectURL(obj);
+    try {
+      if (obj instanceof Blob && !obj.type && obj.size > 0 && obj.size <= MAX_WORKER_BLOB_BYTES) {
+        if (untypedWorkerBlobs.size >= MAX_TRACKED_BLOBS) {
+          const oldestUrl = untypedWorkerBlobs.keys().next().value;
+          if (oldestUrl !== undefined) forgetTrackedBlob(oldestUrl);
+        }
+        const timer = setTimeout(() => {
+          untypedWorkerBlobs.delete(url);
+        }, 30000);
+        untypedWorkerBlobs.set(url, { blob: obj, timer });
+      }
+    } catch {
+      // ignore
+    }
+    return url;
+  };
 
   OriginalURL.revokeObjectURL = function patchedRevokeObjectURL(url) {
     if (protectedWorkerBlobUrls.has(url)) {
       setTimeout(() => {
         protectedWorkerBlobUrls.delete(url);
+        forgetTrackedBlob(url);
         try {
           originalRevokeObjectURL(url);
         } catch {
@@ -1566,6 +1717,7 @@
       }, 10000);
       return;
     }
+    forgetTrackedBlob(url);
     try {
       return originalRevokeObjectURL(url);
     } catch {
@@ -1587,6 +1739,17 @@
     );
   }
 
+  function resolveWorkerUrl(urlStr) {
+    if (urlStr.startsWith('blob:') || urlStr.startsWith('data:')) {
+      return urlStr;
+    }
+    try {
+      return new URL(urlStr, window.location.href).href;
+    } catch {
+      return urlStr;
+    }
+  }
+
   function buildWorkerBootstrapSource(originalUrl, isModuleWorker) {
     CONFIG.INITIAL_CHANNEL = getChannelFromLocation() || CONFIG.INITIAL_CHANNEL;
     const configJson = JSON.stringify(CONFIG);
@@ -1606,30 +1769,66 @@ import(${safeUrlJson}).catch(function (err) {
     return `
 ${serializedHook}
 installFetchHook(${configJson}, 'Worker');
-try {
-  importScripts(${safeUrlJson});
-} catch (err) {
-  console.warn('[StreamPreviews][Adblock][Worker] importScripts failed:', err);
-}
+(function () {
+  var targetUrl = ${safeUrlJson};
+  try {
+    importScripts(targetUrl);
+  } catch (err) {
+    if (typeof targetUrl === 'string' && targetUrl.indexOf('blob:') === 0) {
+      try {
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', targetUrl, false);
+        xhr.send(null);
+        var typedBlob = new Blob([xhr.responseText], { type: 'application/javascript' });
+        var typedUrl = URL.createObjectURL(typedBlob);
+        try {
+          importScripts(typedUrl);
+          return;
+        } finally {
+          setTimeout(function () {
+            try { URL.revokeObjectURL(typedUrl); } catch (_) {}
+          }, 10000);
+        }
+      } catch (fallbackErr) {
+        console.warn('[StreamPreviews][Adblock][Worker] blob fallback failed:', fallbackErr);
+      }
+    }
+    console.warn('[StreamPreviews][Adblock][Worker] importScripts failed:', err);
+  }
+})();
 `;
   }
 
   function PatchedWorker(scriptURL, options) {
-    const urlStr = typeof scriptURL === 'string' ? scriptURL : String(scriptURL);
+    const rawUrlStr = typeof scriptURL === 'string' ? scriptURL : String(scriptURL);
 
-    if (!isTargetPlayerWorker(urlStr)) {
+    if (!isTargetPlayerWorker(rawUrlStr)) {
       return new OriginalWorker(scriptURL, options);
     }
 
     const isModuleWorker = Boolean(options && options.type === 'module');
-    if (urlStr.startsWith('blob:')) {
-      protectedWorkerBlobUrls.add(urlStr);
+    let effectiveUrl = resolveWorkerUrl(rawUrlStr);
+    let tempTypedBlobUrl = '';
+
+    if (rawUrlStr.startsWith('blob:')) {
+      protectedWorkerBlobUrls.add(rawUrlStr);
+      // Firefox rejects empty-MIME blob URLs inside importScripts(); wrap untyped JS blobs with application/javascript
+      const tracked = untypedWorkerBlobs.get(rawUrlStr);
+      if (tracked && tracked.blob) {
+        try {
+          const typedBlob = new Blob([tracked.blob], { type: 'application/javascript' });
+          tempTypedBlobUrl = originalCreateObjectURL(typedBlob);
+          effectiveUrl = tempTypedBlobUrl;
+        } catch {
+          tempTypedBlobUrl = '';
+        }
+      }
     }
 
     try {
-      const bootstrapCode = buildWorkerBootstrapSource(urlStr, isModuleWorker);
+      const bootstrapCode = buildWorkerBootstrapSource(effectiveUrl, isModuleWorker);
       const blob = new Blob([bootstrapCode], { type: 'application/javascript' });
-      const injectedBlobUrl = OriginalURL.createObjectURL(blob);
+      const injectedBlobUrl = originalCreateObjectURL(blob);
       const worker = new OriginalWorker(injectedBlobUrl, options);
 
       setTimeout(() => {
@@ -1638,10 +1837,24 @@ try {
         } catch {
           // ignore
         }
+        if (tempTypedBlobUrl) {
+          try {
+            originalRevokeObjectURL(tempTypedBlobUrl);
+          } catch {
+            // ignore
+          }
+        }
       }, 10000);
 
       return worker;
     } catch {
+      if (tempTypedBlobUrl) {
+        try {
+          originalRevokeObjectURL(tempTypedBlobUrl);
+        } catch {
+          // ignore
+        }
+      }
       return new OriginalWorker(scriptURL, options);
     }
   }

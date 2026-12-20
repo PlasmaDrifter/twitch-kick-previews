@@ -8,6 +8,13 @@
     : (typeof chrome !== "undefined" && chrome.runtime ? chrome.runtime : null);
 
   const urlParams = new URLSearchParams(window.location.search);
+  const currentPlatform = window.location.hostname.includes("kick.com") ? "kick" : "twitch";
+  const currentChannel = (() => {
+    const qChannel = (urlParams.get("channel") || "").trim().toLowerCase();
+    if (qChannel) return qChannel;
+    const parts = String(window.location.pathname || "").split("/").filter(Boolean);
+    return parts.length > 0 ? parts[0].toLowerCase() : "";
+  })();
   let currentMuted = urlParams.get("muted") !== "false";
   let currentVolume = parseFloat(urlParams.get("volume") || "0.8");
   if (isNaN(currentVolume) || currentVolume < 0 || currentVolume > 1) {
@@ -37,28 +44,83 @@
   let controllerReady = false;
   let pendingControllerDispatch = null;
   let qualityReenforced = false;
+  let adblockScope = "";
+  let cachedPreferredProfile = "";
+
+  function postToParent(payload) {
+    try {
+      window.parent.postMessage({
+        ...payload,
+        platform: currentPlatform,
+        channel: currentChannel
+      }, "*");
+    } catch (_) {}
+  }
 
   // Inject external page-world scripts (avoids inline CSP issues and Firefox Xray isolation)
   function injectPageScript(path, datasetAttrs) {
     if (!runtimeApi || typeof runtimeApi.getURL !== "function") return;
-    try {
-      const script = document.createElement("script");
-      script.src = runtimeApi.getURL(path);
-      if (datasetAttrs) {
-        Object.keys(datasetAttrs).forEach((key) => {
-          script.dataset[key] = datasetAttrs[key];
-        });
+    const appendScript = () => {
+      try {
+        const host = document.head || document.documentElement;
+        if (!host) return false;
+        const script = document.createElement("script");
+        script.src = runtimeApi.getURL(path);
+        script.async = false;
+        if (datasetAttrs) {
+          Object.keys(datasetAttrs).forEach((key) => {
+            script.dataset[key] = datasetAttrs[key];
+          });
+        }
+        script.onload = () => script.remove();
+        script.onerror = () => script.remove();
+        host.appendChild(script);
+        return true;
+      } catch (_) {
+        return false;
       }
-      script.onload = () => script.remove();
-      script.onerror = () => script.remove();
-      (document.head || document.documentElement).appendChild(script);
-    } catch (_) {}
+    };
+    if (!appendScript()) {
+      document.addEventListener("DOMContentLoaded", appendScript, { once: true });
+    }
   }
 
-  if (window.location.hostname === "player.twitch.tv") {
-    injectPageScript("content/twitch-adblock.js");
+  function isLowResPreferred() {
+    return !isPinned && qualityMode !== "auto" && targetQuality === "480p";
   }
-  injectPageScript("content/page-quality.js", { quality: targetQuality });
+
+  if (currentPlatform === "twitch") {
+    injectPageScript("content/twitch-adblock.js", {
+      preferLowRes: isLowResPreferred() ? "true" : "false"
+    });
+    injectPageScript("content/page-quality.js", { quality: targetQuality });
+    if (runtimeApi && typeof runtimeApi.sendMessage === "function") {
+      try {
+        Promise.resolve(runtimeApi.sendMessage({ type: "SP_ADBLOCK_GET_PROFILE" }))
+          .then((res) => {
+            if (res && res.ok && res.profile) {
+              cachedPreferredProfile = res.profile;
+              window.postMessage({
+                type: "SP_ADBLOCK_PREFERRED_PROFILE",
+                profile: res.profile
+              }, "*");
+            }
+          })
+          .catch(() => {});
+      } catch (_) {}
+    }
+  }
+
+  window.addEventListener("pagehide", () => {
+    if (adblockScope && runtimeApi && typeof runtimeApi.sendMessage === "function") {
+      try {
+        Promise.resolve(runtimeApi.sendMessage({
+          type: "SP_ADBLOCK_ABORT_SCOPE",
+          scope: adblockScope
+        })).catch(() => {});
+      } catch (_) {}
+    }
+  });
 
   function dispatchPageQuality(q, force = false) {
     const safeQ = sanitizeQuality(q);
@@ -104,17 +166,15 @@
       lastReportedW = w;
       lastReportedH = h;
       lastReportedLabel = label;
-      try {
-        window.parent.postMessage({
-          type: "PREVIEW_RESOLUTION_UPDATE",
-          videoWidth: w,
-          videoHeight: h,
-          label: label
-        }, "*");
-      } catch (_) {}
+      postToParent({
+        type: "PREVIEW_RESOLUTION_UPDATE",
+        videoWidth: w,
+        videoHeight: h,
+        label: label
+      });
 
       // Re-enforce 480p once if Twitch's startup state overrode Lite quality with >=720p
-      if (!qualityReenforced && !isPinned && qualityMode !== "auto" && targetQuality === "480p" && h >= 720) {
+      if (currentPlatform === "twitch" && !qualityReenforced && !isPinned && qualityMode !== "auto" && targetQuality === "480p" && h >= 720) {
         qualityReenforced = true;
         dispatchPageQuality("480p", true);
       }
@@ -124,14 +184,12 @@
       firstFrameReported = true;
       const loadTimeMs = Math.round(performance.now() - playbackStartTime);
       const loadTimeSec = (loadTimeMs / 1000).toFixed(2);
-      try {
-        window.parent.postMessage({
-          type: "PREVIEW_FIRST_FRAME",
-          loadTimeMs: loadTimeMs,
-          loadTimeSec: loadTimeSec,
-          label: label
-        }, "*");
-      } catch (_) {}
+      postToParent({
+        type: "PREVIEW_FIRST_FRAME",
+        loadTimeMs: loadTimeMs,
+        loadTimeSec: loadTimeSec,
+        label: label
+      });
     }
   }
 
@@ -200,13 +258,11 @@
             video.muted = true;
             if (!currentMuted) {
               currentMuted = true;
-              try {
-                window.parent.postMessage({
-                  type: "PREVIEW_AUDIO_STATE",
-                  muted: true,
-                  volume: currentVolume
-                }, "*");
-              } catch (_) {}
+              postToParent({
+                type: "PREVIEW_AUDIO_STATE",
+                muted: true,
+                volume: currentVolume
+              });
             }
             video.play().catch(() => {});
           });
@@ -225,13 +281,11 @@
     if (!video.paused && video.currentTime > 0.05) {
       attemptQualityConfiguration();
     }
-    try {
-      window.parent.postMessage({
-        type: "PREVIEW_FRAME_READY",
-        muted: currentMuted,
-        volume: currentVolume
-      }, "*");
-    } catch (_) {}
+    postToParent({
+      type: "PREVIEW_FRAME_READY",
+      muted: currentMuted,
+      volume: currentVolume
+    });
   }
 
   // Observe DOM only until video is attached & playing (stays O(1) while videoElement is connected)
@@ -247,14 +301,20 @@
     }
   });
 
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true
-  });
-
-  const existingVideo = document.querySelector("video");
-  if (existingVideo) {
-    bindVideoElement(existingVideo);
+  const startObserver = () => {
+    if (!document.documentElement) return false;
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true
+    });
+    const existingVideo = document.querySelector("video");
+    if (existingVideo) {
+      bindVideoElement(existingVideo);
+    }
+    return true;
+  };
+  if (!startObserver()) {
+    document.addEventListener("DOMContentLoaded", startObserver, { once: true });
   }
 
   // Forward extension keyboard shortcuts when focus is inside the iframe
@@ -289,24 +349,59 @@
           dispatchPageQuality(pending.targetQuality, pending.force);
         }
       } else if (data.type === "SP_PAGE_QUALITY_SET") {
-        try {
-          window.parent.postMessage({
-            type: "PREVIEW_QUALITY_CONFIRMED",
-            quality: data.quality
+        postToParent({
+          type: "PREVIEW_QUALITY_CONFIRMED",
+          quality: data.quality
+        });
+      } else if (data.type === "SP_ADBLOCK_WINNING_PROFILE" && data.profile) {
+        cachedPreferredProfile = data.profile;
+        if (runtimeApi && typeof runtimeApi.sendMessage === "function") {
+          try {
+            Promise.resolve(runtimeApi.sendMessage({
+              type: "SP_ADBLOCK_SET_PROFILE",
+              profile: data.profile
+            })).catch(() => {});
+          } catch (_) {}
+        }
+      } else if (data.type === "SP_ADBLOCK_BG_ABORT" && data.id) {
+        if (runtimeApi && typeof runtimeApi.sendMessage === "function") {
+          try {
+            Promise.resolve(runtimeApi.sendMessage({
+              type: "SP_ADBLOCK_ABORT",
+              id: data.id
+            })).catch(() => {});
+          } catch (_) {}
+        }
+      } else if (data.type === "SP_ADBLOCK_READY") {
+        if (data.scope) {
+          adblockScope = String(data.scope);
+        }
+        if (cachedPreferredProfile) {
+          window.postMessage({
+            type: "SP_ADBLOCK_PREFERRED_PROFILE",
+            profile: cachedPreferredProfile
           }, "*");
-        } catch (_) {}
+        }
+        window.postMessage({
+          type: "SP_ADBLOCK_CONFIG",
+          preferLowRes: isLowResPreferred()
+        }, "*");
       } else if (data.type === "SP_ADBLOCK_BG_REQ" && data.id && data.url) {
+        if (data.scope) {
+          adblockScope = String(data.scope);
+        }
         if (runtimeApi && typeof runtimeApi.sendMessage === "function") {
           try {
             Promise.resolve(
               runtimeApi.sendMessage({
                 type: "SP_ADBLOCK_FETCH",
                 id: data.id,
+                scope: data.scope || adblockScope,
                 url: data.url,
                 method: data.method || "GET",
                 headers: data.headers || {},
                 body: data.body || null,
-                timeout: data.timeout || 3200
+                timeout: data.timeout || 2600
               })
             )
               .then((res) => {
@@ -328,7 +423,23 @@
                   error: (err && err.message) || "Bridge error"
                 }, "*");
               });
-          } catch (_) {}
+          } catch (err) {
+            window.postMessage({
+              type: "SP_ADBLOCK_BG_RES",
+              id: data.id,
+              ok: false,
+              status: 0,
+              error: (err && err.message) || "Bridge error"
+            }, "*");
+          }
+        } else {
+          window.postMessage({
+            type: "SP_ADBLOCK_BG_RES",
+            id: data.id,
+            ok: false,
+            status: 0,
+            error: "Runtime unavailable"
+          }, "*");
         }
       }
       return;
@@ -366,7 +477,13 @@
         }
         targetQuality = nextQuality;
         qualityConfigured = true;
-        dispatchPageQuality(targetQuality, true);
+        if (currentPlatform === "twitch") {
+          window.postMessage({
+            type: "SP_ADBLOCK_CONFIG",
+            preferLowRes: isLowResPreferred()
+          }, "*");
+          dispatchPageQuality(targetQuality, true);
+        }
       }
     } else if (data.type === "PREVIEW_TRIGGER_PIP") {
       const video = (videoElement && videoElement.isConnected) ? videoElement : document.querySelector("video");

@@ -6,7 +6,7 @@
     "help", "dashboard", "settings", "home"
   ]);
 
-  const KICK_LINK_SELECTOR = "a[href^='/'], a[href^='https://kick.com/'], a[data-testid^='sidebar-']";
+  const KICK_LINK_SELECTOR = "a[href^='/'], a[href^='https://kick.com/'], a[href^='https://www.kick.com/'], a[data-testid^='sidebar-']";
   const SIDEBAR_SCOPE_SELECTOR = "#sidebar-wrapper, [data-testid^='sidebar-'], aside, #sidebar";
   const KICK_CARD_CONTAINER_SELECTOR = ".group\\/card, [data-testid^='sidebar-']";
 
@@ -108,12 +108,14 @@
   let activeTarget = null;
 
   document.addEventListener("mouseover", (event) => {
-    if (event.target && event.target.closest && event.target.closest(".sp-window")) return;
+    const target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+    if (target.closest(".sp-window")) return;
 
     const core = window.StreamPreviewCore;
     if (!core || !core.config || !core.config.enabledKick) return;
 
-    const targetLink = event.target.closest(KICK_LINK_SELECTOR);
+    const targetLink = target.closest(KICK_LINK_SELECTOR);
     if (!targetLink || targetLink === activeTarget) return;
 
     const inSidebar = targetLink.closest(SIDEBAR_SCOPE_SELECTOR);
@@ -206,9 +208,9 @@
     if (!activeTarget) return;
 
     const related = event.relatedTarget;
-    if (related && activeTarget.contains(related)) return;
+    if (related && related.nodeType && activeTarget.contains(related)) return;
 
-    if (related && related.closest && related.closest(".sp-window")) {
+    if (related && typeof related.closest === "function" && related.closest(".sp-window")) {
       activeTarget = null;
       return;
     }
@@ -220,7 +222,7 @@
   }, { passive: true });
 
   const clearTargetOnOutsideClick = (event) => {
-    if (event.target && event.target.closest && event.target.closest(".sp-window")) return;
+    if (event.target && typeof event.target.closest === "function" && event.target.closest(".sp-window")) return;
     activeTarget = null;
   };
   document.addEventListener("click", clearTargetOnOutsideClick, { capture: true });

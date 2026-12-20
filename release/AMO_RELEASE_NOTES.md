@@ -1,15 +1,10 @@
-# Stream Previews v0.7.3 - AMO Release Notes
+Stream Previews v0.7.4 - Release Notes
 
-What's New in Version 0.7.3:
+What's New:
+- Much faster previews: Streams now start playing directly in a lightweight built-in player instead of loading the full Twitch or Kick player page every time you hover. Most Twitch previews load in under half a second.
+- Better video quality: Previews still open quickly at 480p and smoothly switch up to 1080p when you pin a window, without reloading.
+- More reliable playback: Fixed a bug in Firefox that could leave some Twitch previews stuck on a black screen. If the fast player ever hits an error, it automatically falls back to the normal Twitch or Kick player.
+- Smarter ad skipping: Checks for backup streams only when ads appear instead of on every hover, reducing unnecessary background traffic and delays.
+- Small usability fixes: Improved detection of recommended channels on Twitch and www.kick.com links, fixed a few rare hover and message-timing glitches, kept the loading spinner visible until video starts, and added clear offline messages when a stream isn't live.
 
-- Ad-Free Twitch Preview Playback:
-  Added hybrid HLS ad filtering and a clean backup stream fetcher for Twitch preview frames, and hides player ad overlay banners.
-
-- Faster Startup & Lower Resource Usage:
-  Added preconnect hints for Twitch and Kick player frames, prevented hover delay resets inside cards, deferred title API requests until hover intent is confirmed, and removed continuous playback polling and hidden spinner animations.
-
-- Hover, Sidebar & Control Fixes:
-  Fixed Twitch and Kick sidebar bounds and offline detection, ignored clip/subpage links, fixed fast-pin quality upgrades and Auto quality switching, forwarded keyboard shortcuts from focused player frames, avoided modifier key conflicts, and preserved floating positions after Play Together mode.
-
-- Security & Packaging:
-  Replaced innerHTML usage with DOM construction and moved player helpers into dedicated packaged scripts.
+Note: This update adds permission for Kick's video servers (live-video.net) so Kick previews can load directly, and includes the unmodified hls.js library (v1.7.5) for playback.

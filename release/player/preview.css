@@ -1,0 +1,49 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#stage {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000000;
+  position: relative;
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+#video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000000;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+#video.visible {
+  opacity: 1;
+}
+
+#status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #adadb8;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  background: rgba(9, 9, 11, 0.72);
+  pointer-events: none;
+}
+
+#status.hidden {
+  display: none;
+}

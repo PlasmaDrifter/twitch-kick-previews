@@ -11,7 +11,7 @@ XPI_NAME="twitch-kick-previews.xpi"
 rm -f stream-previews-v*.zip
 
 # Package clean archive for AMO upload
-zip -r -FS "$ZIP_NAME" manifest.json icons/ content/ popup/ background.js
+zip -r -FS "$ZIP_NAME" manifest.json icons/ content/ popup/ player/ background.js
 cp "$ZIP_NAME" "$XPI_NAME"
 
 echo "AMO Release Package ready: $DIR/$ZIP_NAME"

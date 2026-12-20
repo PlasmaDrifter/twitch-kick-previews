@@ -21,19 +21,75 @@
   } catch (_) {}
 
   const ALLOWED_ADBLOCK_URL = /^https:\/\/(gql\.twitch\.tv|usher\.ttvnw\.net|[^/]+\.ttvnw\.net)\//i;
+  const activeControllers = new Map();
+  let lastWinningProfile = "";
+
+  function isValidProfileKey(value) {
+    return typeof value === "string" && value.length > 0 && value.length <= 80 && /^[a-z0-9_:\-/()]+$/i.test(value);
+  }
+
+  function abortEntry(id) {
+    const entry = activeControllers.get(id);
+    if (!entry) return;
+    activeControllers.delete(id);
+    clearTimeout(entry.timer);
+    try {
+      entry.controller.abort();
+    } catch (_) {}
+  }
+
+  function abortScope(scope) {
+    if (!scope || typeof scope !== "string") return;
+    for (const [id, entry] of activeControllers.entries()) {
+      if (entry.scope === scope) {
+        abortEntry(id);
+      }
+    }
+  }
 
   if (runtimeApi && runtimeApi.onMessage) {
     runtimeApi.onMessage.addListener((message, _sender, sendResponse) => {
-      if (!message || message.type !== "SP_ADBLOCK_FETCH") return false;
+      if (!message || typeof message !== "object") return false;
+
+      if (message.type === "SP_ADBLOCK_ABORT" && message.id) {
+        abortEntry(String(message.id));
+        return false;
+      }
+
+      if (message.type === "SP_ADBLOCK_ABORT_SCOPE" && message.scope) {
+        abortScope(String(message.scope));
+        return false;
+      }
+
+      if (message.type === "SP_ADBLOCK_GET_PROFILE") {
+        sendResponse({ ok: true, profile: lastWinningProfile });
+        return false;
+      }
+
+      if (message.type === "SP_ADBLOCK_SET_PROFILE") {
+        if (isValidProfileKey(message.profile)) {
+          lastWinningProfile = message.profile;
+        }
+        return false;
+      }
+
+      if (message.type !== "SP_ADBLOCK_FETCH") return false;
       const url = String(message.url || "");
       if (!ALLOWED_ADBLOCK_URL.test(url)) {
         sendResponse({ ok: false, status: 0, error: "Blocked URL" });
         return false;
       }
 
+      const reqId = message.id ? String(message.id) : "";
+      const scope = message.scope ? String(message.scope) : "";
       const controller = new AbortController();
-      const timeoutMs = Math.min(Math.max(Number(message.timeout) || 3200, 500), 8000);
+      const timeoutMs = Math.min(Math.max(Number(message.timeout) || 2600, 400), 6000);
       const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+      if (reqId) {
+        abortEntry(reqId);
+        activeControllers.set(reqId, { controller, timer, scope });
+      }
 
       fetch(url, {
         method: message.method === "POST" ? "POST" : "GET",
@@ -52,6 +108,9 @@
         })
         .finally(() => {
           clearTimeout(timer);
+          if (reqId && activeControllers.get(reqId)?.controller === controller) {
+            activeControllers.delete(reqId);
+          }
         });
 
       return true;
