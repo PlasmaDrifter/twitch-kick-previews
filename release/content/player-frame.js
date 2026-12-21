@@ -8,7 +8,8 @@
     : (typeof chrome !== "undefined" && chrome.runtime ? chrome.runtime : null);
 
   const urlParams = new URLSearchParams(window.location.search);
-  const currentPlatform = window.location.hostname.includes("kick.com") ? "kick" : "twitch";
+  const currentHost = window.location.hostname.toLowerCase();
+  const currentPlatform = (currentHost === "kick.com" || currentHost.endsWith(".kick.com")) ? "kick" : "twitch";
   const currentChannel = (() => {
     const qChannel = (urlParams.get("channel") || "").trim().toLowerCase();
     if (qChannel) return qChannel;
