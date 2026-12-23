@@ -95,7 +95,7 @@ body::-webkit-scrollbar-thumb:hover {
 }
 
 .version {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-secondary);
   background: rgba(255, 255, 255, 0.06);
   padding: 2px 5px;
@@ -182,7 +182,7 @@ body::-webkit-scrollbar-thumb:hover {
 }
 
 .value-badge {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-primary);
   background: var(--bg-card);
@@ -615,7 +615,7 @@ kbd {
   border-radius: 3px;
   padding: 2px 5px;
   font-family: monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--text-primary);
 }

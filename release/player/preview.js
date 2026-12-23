@@ -8,27 +8,9 @@
   const video = document.getElementById("video");
   const statusEl = document.getElementById("status");
 
-  const TWITCH_GQL_URL = "https://gql.twitch.tv/gql";
-  const TWITCH_GQL_QUERY_TYPED =
-    'query PlaybackAccessToken_Template($login: String!, $playerType: String!, $platform: String!) {' +
-    '  streamPlaybackAccessToken(channelName: $login, params: {platform: $platform, playerBackend: "mediaplayer", playerType: $playerType}) {' +
-    '    value signature' +
-    '  }' +
-    '}';
-
-  const TWITCH_PROFILES = [
-    { key: "web-frontpage:frontpage/web", clientId: "kimne78kx3ncx6brgo4mv6wki5h1ko", platform: "web", playerType: "frontpage", allowSource: true },
-    { key: "web-mobile:mobile_web/web", clientId: "kimne78kx3ncx6brgo4mv6wki5h1ko", platform: "web", playerType: "mobile_web", allowSource: true },
-    { key: "web-channel-home:channel_home_live/web", clientId: "kimne78kx3ncx6brgo4mv6wki5h1ko", platform: "web", playerType: "channel_home_live", allowSource: true },
-    { key: "ps4:site/ps4", clientId: "kimne78kx3ncx6brgo4mv6wki5h1ko", platform: "ps4", playerType: "site", allowSource: true },
-    { key: "android-mobile-feed:mobile_feed/android", clientId: "kd1unb4b3q4t58fwlpcbzcbnm76a8fp", platform: "android", playerType: "mobile_feed", allowSource: true },
-    { key: "web-thunderdome:thunderdome/web", clientId: "kimne78kx3ncx6brgo4mv6wki5h1ko", platform: "web", playerType: "thunderdome", allowSource: true },
-    { key: "web-pbp-anon:picture-by-picture/web", clientId: "kimne78kx3ncx6brgo4mv6wki5h1ko", platform: "web", playerType: "picture-by-picture", allowSource: true },
-    { key: "web-autoplay:autoplay/web(no-src)", clientId: "kimne78kx3ncx6brgo4mv6wki5h1ko", platform: "web", playerType: "autoplay", allowSource: false }
-  ];
-
-  const AD_MARKER_REGEX = /(CLASS="twitch-stitched-ad"|ID="stitched-ad|twitch-ad-quartile|X-TV-TWITCH-AD|SCTE35-OUT)/i;
+  const adblockLib = window.StreamPreviewAdblock;
   const FORWARDED_KEYS = new Set(["Escape", "m", "M", "p", "P", "t", "T", "s", "S", "1", "2", "3", "4"]);
+  const SAFE_BUFFER_MARGIN_S = 0.25;
 
   let sessionId = 0;
   let currentPlatform = "";
@@ -48,9 +30,154 @@
   let lastReportedW = 0;
   let lastReportedH = 0;
   let lastReportedLabel = "";
-  let triedProfileKeys = new Set();
   let currentProfileKey = "";
+  let primaryCleanReported = false;
   let fallbackTriggered = false;
+  let wasMutedBeforeZeroLive = null;
+  let stallTimer = null;
+  let stalledSince = 0;
+  let lastStallVideoTime = null;
+  let lastNudgeAt = 0;
+  let entryRecoveryTimer = null;
+  let emptyLevelRetries = 0;
+
+  function persistWinningProfile(profileKey) {
+    if (!profileKey) return;
+    preferredProfileKey = profileKey;
+    if (runtimeApi && typeof runtimeApi.sendMessage === "function") {
+      try {
+        Promise.resolve(runtimeApi.sendMessage({
+          type: "SP_ADBLOCK_SET_PROFILE",
+          profile: profileKey
+        })).catch(() => {});
+      } catch (_) {}
+    }
+  }
+
+  function getDecodedFrameCount(videoEl) {
+    if (!videoEl) return null;
+    try {
+      if (typeof videoEl.getVideoPlaybackQuality === "function") {
+        const quality = videoEl.getVideoPlaybackQuality();
+        if (quality && Number.isFinite(quality.totalVideoFrames)) {
+          return quality.totalVideoFrames;
+        }
+      }
+      if (Number.isFinite(videoEl.webkitDecodedFrameCount)) {
+        return videoEl.webkitDecodedFrameCount;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function nudgeVideoToLiveBuffer() {
+    if (!video || video.buffered.length === 0) return false;
+    const currentTime = video.currentTime;
+    const bufferEnd = video.buffered.end(video.buffered.length - 1);
+    const bufferAhead = Math.max(0, bufferEnd - currentTime);
+    for (let i = 0; i < video.buffered.length; i += 1) {
+      const start = video.buffered.start(i);
+      const end = video.buffered.end(i);
+      if (start > currentTime + 0.1 && end - start >= 0.25) {
+        video.currentTime = Math.min(start + 0.02, end);
+        if (adblockEngine && typeof adblockEngine.recordDisjointGap === "function") {
+          adblockEngine.recordDisjointGap();
+        }
+        return true;
+      }
+    }
+    if (adblockEngine && adblockEngine.activeStage === "stage-3-strict" && bufferAhead >= 0.45) {
+      video.currentTime = Math.max(currentTime, bufferEnd - SAFE_BUFFER_MARGIN_S);
+      return true;
+    }
+    if (bufferAhead >= 0.5) {
+      video.currentTime = Math.min(currentTime + SAFE_BUFFER_MARGIN_S, bufferEnd);
+      return true;
+    }
+    return false;
+  }
+
+  function syncStallGuard(isAdActive) {
+    if (!isAdActive) {
+      if (stallTimer !== null) {
+        clearInterval(stallTimer);
+        stallTimer = null;
+      }
+      stalledSince = 0;
+      lastStallVideoTime = null;
+      return;
+    }
+    if (stallTimer !== null) return;
+    stallTimer = setInterval(() => {
+      if (!adblockEngine.isAdActive || video.paused || video.error) {
+        stalledSince = 0;
+        lastStallVideoTime = null;
+        return;
+      }
+      const now = Date.now();
+      const isStrict = adblockEngine.activeStage === "stage-3-strict";
+      const timeFrozen = isStrict && lastStallVideoTime !== null && Math.abs(video.currentTime - lastStallVideoTime) < 0.01;
+      lastStallVideoTime = video.currentTime;
+      if (video.readyState > 2 && !timeFrozen) {
+        stalledSince = 0;
+        return;
+      }
+      if (stalledSince === 0) {
+        stalledSince = now;
+        return;
+      }
+      const thresholdMs = isStrict ? 1000 : 1500;
+      const cooldownMs = isStrict ? 2200 : 3500;
+      if (now - stalledSince <= thresholdMs || now - lastNudgeAt < cooldownMs) return;
+      lastNudgeAt = now;
+      stalledSince = 0;
+      nudgeVideoToLiveBuffer();
+      video.play().catch(() => {});
+    }, 1000);
+  }
+
+  const adblockEngine = adblockLib ? new adblockLib.TwitchAdblockEngine({
+    onWinningProfile: (profileKey) => persistWinningProfile(profileKey),
+    onAdStateChange: ({ isAdActive }) => {
+      syncStallGuard(isAdActive);
+      if (!isAdActive) {
+        emptyLevelRetries = 0;
+      }
+    },
+    onZeroLiveFallbackChange: (active) => {
+      if (active) {
+        if (wasMutedBeforeZeroLive === null) {
+          wasMutedBeforeZeroLive = video.muted;
+        }
+        video.muted = true;
+      } else if (wasMutedBeforeZeroLive !== null) {
+        video.muted = currentMuted ? true : wasMutedBeforeZeroLive;
+        wasMutedBeforeZeroLive = null;
+      }
+    },
+    onStrictRecoveryNeeded: (delayMs) => {
+      const run = () => {
+        if (Date.now() - lastNudgeAt < 2200 || video.paused || video.error) return;
+        if (nudgeVideoToLiveBuffer()) {
+          lastNudgeAt = Date.now();
+          video.play().catch(() => {});
+        }
+      };
+      if (entryRecoveryTimer !== null) {
+        clearTimeout(entryRecoveryTimer);
+        entryRecoveryTimer = null;
+      }
+      if (delayMs > 0) {
+        const scheduledSession = sessionId;
+        entryRecoveryTimer = setTimeout(() => {
+          entryRecoveryTimer = null;
+          if (scheduledSession === sessionId) run();
+        }, delayMs);
+      } else {
+        run();
+      }
+    }
+  }) : null;
 
   function sanitizeQuality(val) {
     if (!val || typeof val !== "string") return "480p";
@@ -99,17 +226,18 @@
     }
   }
 
-  function generateDeviceId() {
-    const chars = "0123456789abcdefghijklmnopqrstuvwxyz";
-    let id = "";
-    for (let i = 0; i < 32; i++) {
-      id += chars[Math.floor(Math.random() * chars.length)];
-    }
-    return id;
-  }
-
   function teardownStream() {
     clearDynamicBump();
+    if (entryRecoveryTimer !== null) {
+      clearTimeout(entryRecoveryTimer);
+      entryRecoveryTimer = null;
+    }
+    syncStallGuard(false);
+    wasMutedBeforeZeroLive = null;
+    emptyLevelRetries = 0;
+    if (adblockEngine) {
+      adblockEngine.destroy();
+    }
     if (activeAbort) {
       try { activeAbort.abort(); } catch (_) {}
       activeAbort = null;
@@ -129,6 +257,7 @@
     lastReportedW = 0;
     lastReportedH = 0;
     lastReportedLabel = "";
+    primaryCleanReported = false;
   }
 
   function triggerEmbedFallback(reason) {
@@ -143,7 +272,7 @@
 
   function applyAudioState() {
     try {
-      video.muted = currentMuted;
+      video.muted = (wasMutedBeforeZeroLive !== null) ? true : currentMuted;
       video.volume = Math.max(0, Math.min(1, currentVolume));
       if (video.paused && video.readyState >= 2) {
         const p = video.play();
@@ -195,18 +324,6 @@
         loadTimeSec,
         label
       });
-
-      if (currentPlatform === "twitch" && currentProfileKey) {
-        preferredProfileKey = currentProfileKey;
-        if (runtimeApi && typeof runtimeApi.sendMessage === "function") {
-          try {
-            Promise.resolve(runtimeApi.sendMessage({
-              type: "SP_ADBLOCK_SET_PROFILE",
-              profile: currentProfileKey
-            })).catch(() => {});
-          } catch (_) {}
-        }
-      }
 
       if (qualityMode === "dynamic" && !isPinned && !dynamicBumpTimer) {
         dynamicBumpTimer = setTimeout(() => {
@@ -288,25 +405,6 @@
     confirmLevelLabel(idx);
   }
 
-  function playlistHasAds(details) {
-    if (!details) return false;
-    if (details.dateRanges && typeof details.dateRanges === "object") {
-      for (const key of Object.keys(details.dateRanges)) {
-        const dr = details.dateRanges[key];
-        const cls = (dr && dr.attr && (dr.attr.CLASS || dr.attr.ID)) || key;
-        if (AD_MARKER_REGEX.test(String(cls))) return true;
-      }
-    }
-    const frags = details.fragments || [];
-    for (let i = 0; i < frags.length; i++) {
-      const f = frags[i];
-      if (f && f.title && /(stitched-ad|twitch-stitched-ad|Amazon)/i.test(f.title)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   video.addEventListener("loadedmetadata", reportResolutionAndFirstFrame);
   video.addEventListener("resize", reportResolutionAndFirstFrame);
   video.addEventListener("playing", reportResolutionAndFirstFrame);
@@ -341,68 +439,111 @@
     postToParent({ type: "PREVIEW_KEY_ACTION", key: e.key });
   }, { capture: true });
 
-  function getOrderedTwitchProfiles() {
-    const ordered = TWITCH_PROFILES.slice();
-    if (preferredProfileKey) {
-      const idx = ordered.findIndex((p) => p.key === preferredProfileKey);
-      if (idx > 0) {
-        const [pref] = ordered.splice(idx, 1);
-        ordered.unshift(pref);
+  function createAdblockPlaylistLoader(mySession, channel, signal) {
+    const BaseLoader = Hls.DefaultConfig.loader;
+    return class AdblockPlaylistLoader {
+      constructor(config) {
+        this.inner = new BaseLoader(config);
+        this.aborted = false;
       }
-    }
-    return ordered;
-  }
 
-  async function fetchTwitchPlaybackUrl(channel, profile, signal) {
-    const deviceId = generateDeviceId();
-    const gqlRes = await fetch(TWITCH_GQL_URL, {
-      method: "POST",
-      credentials: "omit",
-      cache: "no-store",
-      signal,
-      headers: {
-        "Client-ID": profile.clientId,
-        "Device-ID": deviceId,
-        "X-Device-Id": deviceId,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        operationName: "PlaybackAccessToken_Template",
-        query: TWITCH_GQL_QUERY_TYPED,
-        variables: {
-          login: channel,
-          playerType: profile.playerType,
-          platform: profile.platform
+      get context() {
+        return this.inner.context;
+      }
+
+      set context(val) {
+        this.inner.context = val;
+      }
+
+      get stats() {
+        return this.inner.stats;
+      }
+
+      getCacheAge() {
+        return typeof this.inner.getCacheAge === "function" ? this.inner.getCacheAge() : null;
+      }
+
+      getResponseHeader(name) {
+        return typeof this.inner.getResponseHeader === "function" ? this.inner.getResponseHeader(name) : null;
+      }
+
+      abort() {
+        this.aborted = true;
+        if (typeof this.inner.abort === "function") {
+          this.inner.abort();
         }
-      })
-    });
-    if (!gqlRes.ok) {
-      throw new Error(`GQL HTTP ${gqlRes.status}`);
-    }
-    const data = await gqlRes.json();
-    const token = data && data.data && data.data.streamPlaybackAccessToken;
-    if (!token || !token.value || !token.signature) {
-      throw new Error("No playback token");
-    }
+      }
 
-    const params = new URLSearchParams({
-      allow_source: profile.allowSource ? "true" : "false",
-      allow_audio_only: "false",
-      fast_bread: "true",
-      player_backend: "mediaplayer",
-      cdm: "wv",
-      player: profile.platform === "android" ? "twitchandroid" : "twitchweb",
-      supported_codecs: "h264",
-      p: String(Math.floor(Math.random() * 9999999)),
-      sig: token.signature,
-      token: token.value
-    });
+      destroy() {
+        this.aborted = true;
+        if (typeof this.inner.destroy === "function") {
+          this.inner.destroy();
+        }
+      }
 
-    const masterUrl = `https://usher.ttvnw.net/api/channel/hls/${encodeURIComponent(channel)}.m3u8?${params.toString()}`;
-    return masterUrl;
+      load(context, config, callbacks) {
+        this.aborted = false;
+        const origOnSuccess = callbacks.onSuccess;
+        this.inner.load(context, config, {
+          ...callbacks,
+          onSuccess: (response, stats, ctx, networkDetails) => {
+            if (this.aborted || mySession !== sessionId) return;
+            const rawText = response && response.data;
+            if (
+              !adblockEngine ||
+              !adblockLib ||
+              typeof rawText !== "string" ||
+              !adblockLib.isMediaPlaylist(rawText)
+            ) {
+              origOnSuccess(response, stats, ctx, networkDetails);
+              return;
+            }
+
+            const primaryUrl = (ctx && ctx.url) || context.url || "";
+
+            // Fast synchronous path when playlist has zero ad markers
+            if (!adblockLib.hasAdMarkers(rawText)) {
+              adblockEngine.onCleanMediaPlaylist(channel, rawText, primaryUrl);
+              if (!primaryCleanReported && currentProfileKey) {
+                primaryCleanReported = true;
+                persistWinningProfile(currentProfileKey);
+              }
+              origOnSuccess(response, stats, ctx, networkDetails);
+              return;
+            }
+
+            adblockEngine
+              .processMediaPlaylist(channel, rawText, targetQuality, currentProfileKey, signal, {
+                primaryUrl,
+                video,
+                getDecodedFrameCount
+              })
+              .then((result) => {
+                if (this.aborted || mySession !== sessionId) return;
+                origOnSuccess({ ...response, data: result.manifest }, stats, ctx, networkDetails);
+              })
+              .catch(() => {
+                if (this.aborted || mySession !== sessionId) return;
+                const gapFallback = typeof adblockLib.markAdSegmentsAsGaps === "function"
+                  ? adblockLib.markAdSegmentsAsGaps(rawText, { primaryBaseUrl: primaryUrl || null })
+                  : { ok: false };
+                if (gapFallback.ok) {
+                  origOnSuccess({ ...response, data: gapFallback.manifest }, stats, ctx, networkDetails);
+                  return;
+                }
+                const fallback = adblockLib.rewriteMediaPlaylist(rawText, {
+                  strictMode: true,
+                  primaryBaseUrl: primaryUrl || null
+                });
+                origOnSuccess({ ...response, data: fallback.manifest }, stats, ctx, networkDetails);
+              });
+          }
+        });
+      }
+    };
   }
 
-  function startHlsPlayback(masterUrl, mySession, platform, channel, onAdDetected) {
+  function startHlsPlayback(masterUrl, mySession, platform, channel, signal) {
     if (typeof Hls === "undefined" || !Hls.isSupported()) {
       triggerEmbedFallback("hls-unsupported");
       return;
@@ -413,7 +554,7 @@
       activeHls = null;
     }
 
-    const hls = new Hls({
+    const hlsConfig = {
       enableWorker: false,
       autoStartLoad: false,
       lowLatencyMode: false,
@@ -429,7 +570,12 @@
       manifestLoadingTimeOut: 4000,
       levelLoadingTimeOut: 4000,
       fragLoadingTimeOut: 5000
-    });
+    };
+    if (platform === "twitch" && adblockEngine) {
+      hlsConfig.pLoader = createAdblockPlaylistLoader(mySession, channel, signal);
+    }
+
+    const hls = new Hls(hlsConfig);
     activeHls = hls;
 
     hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
@@ -450,17 +596,28 @@
       applyAudioState();
     });
 
-    hls.on(Hls.Events.LEVEL_LOADED, (_ev, data) => {
-      if (mySession !== sessionId) return;
-      if (platform === "twitch" && data && data.details && playlistHasAds(data.details)) {
-        if (typeof onAdDetected === "function") {
-          onAdDetected();
-        }
-      }
-    });
-
     hls.on(Hls.Events.ERROR, (_ev, data) => {
-      if (mySession !== sessionId || !data || !data.fatal) return;
+      if (mySession !== sessionId || !data) return;
+      if (
+        platform === "twitch" &&
+        adblockEngine &&
+        adblockEngine.isAdActive &&
+        (data.details === Hls.ErrorDetails.FRAG_GAP ||
+          data.details === Hls.ErrorDetails.LEVEL_EMPTY_ERROR ||
+          data.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR ||
+          data.details === Hls.ErrorDetails.LEVEL_PARSING_ERROR)
+      ) {
+        if (data.fatal && emptyLevelRetries < 6) {
+          emptyLevelRetries += 1;
+          setTimeout(() => {
+            if (mySession === sessionId && activeHls === hls) {
+              hls.startLoad(-1);
+            }
+          }, 1200);
+        }
+        return;
+      }
+      if (!data.fatal) return;
       const code = data.response && data.response.code ? data.response.code : 0;
       if (data.type === Hls.ErrorTypes.NETWORK_ERROR && code === 404 && !firstFrameReported) {
         // Usher returns 404 when a Twitch channel is offline
@@ -485,19 +642,10 @@
 
   async function loadTwitchWithProfile(channel, profile, mySession, signal) {
     currentProfileKey = profile.key;
-    triedProfileKeys.add(profile.key);
-    const masterUrl = await fetchTwitchPlaybackUrl(channel, profile, signal);
+    const token = await adblockEngine.fetchGqlToken(channel, profile, 3500, signal);
     if (mySession !== sessionId || signal.aborted) return;
-
-    startHlsPlayback(masterUrl, mySession, "twitch", channel, () => {
-      if (mySession !== sessionId) return;
-      const next = getOrderedTwitchProfiles().find((p) => !triedProfileKeys.has(p.key));
-      if (next) {
-        loadTwitchWithProfile(channel, next, mySession, signal).catch(() => {
-          triggerEmbedFallback("twitch-ad-profile-failed");
-        });
-      }
-    });
+    const masterUrl = adblockEngine.buildUsherMasterUrl(channel, profile, token);
+    startHlsPlayback(masterUrl, mySession, "twitch", channel, signal);
   }
 
   async function loadKickStream(channel, mySession, signal) {
@@ -523,15 +671,15 @@
       throw new Error("Missing Kick playback_url");
     }
 
-    startHlsPlayback(playbackUrl, mySession, "kick", channel, null);
+    startHlsPlayback(playbackUrl, mySession, "kick", channel, signal);
   }
 
   function startStream(opts) {
     sessionId++;
     const mySession = sessionId;
     fallbackTriggered = false;
-    triedProfileKeys = new Set();
     currentProfileKey = "";
+    primaryCleanReported = false;
 
     currentPlatform = opts.platform === "kick" ? "kick" : "twitch";
     currentChannel = String(opts.channel || "").trim().toLowerCase();
@@ -548,6 +696,10 @@
 
     if (!currentChannel) return;
 
+    if (currentPlatform === "twitch" && adblockEngine) {
+      adblockEngine.resetForChannel(currentChannel);
+    }
+
     video.muted = currentMuted;
     video.volume = currentVolume;
 
@@ -561,7 +713,11 @@
     activeAbort = controller;
 
     if (currentPlatform === "twitch") {
-      const profiles = getOrderedTwitchProfiles();
+      if (!adblockEngine) {
+        triggerEmbedFallback("adblock-engine-missing");
+        return;
+      }
+      const profiles = adblockEngine.getOrderedProfiles(preferredProfileKey);
       loadTwitchWithProfile(currentChannel, profiles[0], mySession, controller.signal).catch((err) => {
         if (mySession !== sessionId || controller.signal.aborted) return;
         triggerEmbedFallback(err && err.message ? err.message : "twitch-init-failed");
@@ -587,6 +743,9 @@
       teardownStream();
     } else if (data.type === "PREVIEW_AUDIO_TOGGLE") {
       currentMuted = !!data.muted;
+      if (wasMutedBeforeZeroLive !== null) {
+        wasMutedBeforeZeroLive = currentMuted;
+      }
       if (typeof data.volume === "number") {
         currentVolume = Math.max(0, Math.min(1, data.volume));
       }
