@@ -10,6 +10,7 @@ A lightweight, bloat-free Firefox WebExtension for live video hover previews on 
 
 ## Features
 - **Live Video Previews**: Hover over stream cards or sidebar channels on Twitch and Kick to preview streams in real time.
+- **Built-in Twitch Preview Ad Blocking**: Adapted from [PlugPlayStudio/twitch-adblock](https://github.com/PlugPlayStudio/twitch-adblock) (`v2.1.1`) right inside the fast HLS preview player. Detects ad markers, switches to clean full-resolution backup feeds when available, validates timeline/PTS compatibility, rotates stalled feeds, uses sequence-safe stripping and `#EXT-X-GAP` skipping, and falls back to muted playback after 5 seconds if every backup feed serves ads at once.
 - **Audio Controls**: Muted by default with an instant audio unmute/mute button on the preview header and keyboard shortcut (`M`).
 - **Detach & Pin Overlay**: Click the Pin button or press `P` to freeze any preview in place as a persistent floating overlay.
 - **Multiple Pinned Overlays**: Pin multiple streams simultaneously. Hover previews continue working seamlessly on other channels.
@@ -49,6 +50,9 @@ To build or update the packaged `.zip` and `.xpi` archives, run:
 ```bash
 ./build.sh
 ```
+
+## Built-in Twitch Ad Blocking
+The fast preview player (`player/adblock-engine.js`) runs ad blocking locally with no userscript or proxy setup required. It probes backup profiles (prioritizing full resolution), verifies playlist and binary MPEG-TS / fMP4 PTS compatibility before switching, recovers automatically if a backup feed stalls, skips unremovable ad slots with HLS `#EXT-X-GAP` markers, and caps internal caches for long-term stability. If Twitch serves ads on every anonymous profile for your IP at the same time, previews mute after 5 seconds rather than freezing on a black screen and recover once live video resumes, so 100% ad-free playback is not guaranteed. The separate `content/twitch-adblock.js` handler remains active only if playback falls back to the `player.twitch.tv` embed iframe.
 
 ## Keyboard Shortcuts & Controls
 - `M`: Toggle audio (mute / unmute).

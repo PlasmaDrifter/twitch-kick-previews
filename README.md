@@ -58,6 +58,7 @@ Access preset resolutions, volume defaults, hover trigger delays, and platform t
 ## Key Features
 
 - **Live Video Hover Previews**
+- **Built-in Twitch Preview Ad Blocking**
 - **Per-Stream Volume Control**
 - **Continuous Playback Protection**
 - **Pin Multiple Floating Overlays**
@@ -71,6 +72,21 @@ Access preset resolutions, volume defaults, hover trigger delays, and platform t
 - **Pointer-Capture Dragging**
 - **Anti-Flicker Hover Delay**
 - **Dark Theme Interface**
+
+---
+
+## Built-in Twitch Preview Ad Blocking
+
+Stream Previews includes built-in ad blocking directly inside the fast HLS preview player (`release/player/adblock-engine.js`), adapted from [PlugPlayStudio/twitch-adblock](https://github.com/PlugPlayStudio/twitch-adblock) (`v2.1.1`). No separate userscript, proxy server, or external setup is required.
+
+- **Automatic Clean Feed Switching**: When Twitch ad markers are detected in a preview playlist, the player probes anonymous backup profiles (prioritizing full-resolution feeds) and switches to a clean live stream when available. Working feeds are reused to keep resolution steady.
+- **Timeline & Stall Protection**: Before switching to a backup feed on an active preview, the engine checks playlist headers, encryption/map tags, sequence alignment, and binary MPEG-TS / fMP4 PTS timestamps to prevent timeline jumps and freezes. If a backup feed stops advancing, it is cooled down and rotated automatically.
+- **Sequence-Safe Stripping & HLS Gap Skipping**: Leading ad segments are stripped safely when headers and sequence numbers allow. When stripping would break playlist ordering (such as middle ads or all-ad pre-rolls without a backup), ad slots are marked as `#EXT-X-GAP` so `hls.js` skips them without stalling or dropping to the slower Twitch embed.
+- **5-Second Safety Fallback**: If Twitch serves ads across every backup feed at once, the preview mutes and stays playable instead of stalling on a black screen, then unmutes and recovers automatically when the live broadcast resumes.
+- **Bounded Caches & Watermarks**: Internal caches are size-bounded for long-running sessions, and sequence watermarks ignore stale playlist refreshes so an active live stream does not revert back to ads.
+- **Fallback Embed Handler**: If direct HLS playback ever fails and falls back to the official `player.twitch.tv` iframe, the separate legacy handler (`release/content/twitch-adblock.js`) still runs inside that frame.
+
+> **Note**: When Twitch serves ads across all anonymous profiles for your IP simultaneously, no clean backup feed is available until the ad pod clears. As a result, 100% ad-free previews cannot be guaranteed at all times.
 
 ---
 
@@ -103,7 +119,7 @@ twitch-kick-previews/
 │   │   ├── preview.css      # Overlay, header, slider, and tile styling
 │   │   ├── preview-core.js  # Multi-window DOM and state manager
 │   │   ├── twitch.js        # Twitch event delegation and card selectors
-│   │   └── twitch-adblock.js # Twitch preview ad-free HLS stream handler
+│   │   └── twitch-adblock.js # Fallback player.twitch.tv iframe adblock handler
 │   ├── icons/               # 16px to 128px icon assets
 │   ├── manifest.json        # Firefox MV2 manifest
 │   ├── player/              # Fast direct HLS preview player (hls.light.min.js, adblock-engine.js)
