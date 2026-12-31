@@ -14,6 +14,7 @@
     'a[data-a-target="preview-card-title-link"]',
     'a[data-a-target="preview-card-channel-link"]',
     'a.side-nav-card__link',
+    'a.side-nav-card',
     'a[data-a-target="side-nav-card-link"]',
     'a[data-test-selector="followed-channel"]',
     'a[data-test-selector="recommended-channel"]',
@@ -64,7 +65,7 @@
     }
     const labels = sideCard.querySelectorAll("span, p");
     for (let i = 0; i < labels.length; i++) {
-      if (labels[i].children.length === 0 && (labels[i].textContent || "").trim().toLowerCase() === "offline") {
+      if (labels[i].children.length === 0 && /^offline(?:\s*,.*)?$/i.test((labels[i].textContent || "").trim())) {
         return true;
       }
     }
@@ -159,7 +160,7 @@
       if (!text) continue;
       if (text.toLowerCase() === channel.toLowerCase()) continue;
       if (/^(live|\d+(\.\d+)?[kK]?(\s*viewers)?|hype\s+train.*|use\s+the\s+right\s+arrow.*)$/i.test(text)) continue;
-      return text;
+      return text.replace(/^live,\s*/i, "");
     }
     return "";
   }
